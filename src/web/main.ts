@@ -104,7 +104,7 @@ function seen(r: RequestResult) {
 function renderStep(s: Step) {
   const who = s.cache === "browser" ? "Browser" : "CDN";
   return h("div", { class: "step" },
-    h("p", { class: "reason" }, h("strong", {}, who), s.background ? ` (${NAMES[s.outcome].toLowerCase()})` : "", ": ", `${s.text} `, ruleLink(s.rule)),
+    h("p", { class: "reason" }, h("strong", {}, who), s.background ? ` (${NAMES[s.outcome].toLowerCase().replace(" (304)", "")})` : "", ": ", `${s.text} `, ruleLink(s.rule)),
     s.age !== undefined && s.lifetime !== undefined && s.rule !== RULES.noCache && meter(s.age, s.lifetime),
     ...s.notes.map(reason),
     s.stored && s.stored.text !== s.text && h("details", {},
@@ -134,6 +134,9 @@ function renderEvents() {
   $<HTMLButtonElement>("add-request").disabled = $<HTMLButtonElement>("add-change").disabled = state.events.length >= MAX_EVENTS;
 }
 
+/** "2 min 10 s" becomes "2m 10s", to fit the narrow field. */
+const shortTime = (at: number) => formatDuration(at).replace(/ (d|h|min|s)\b/g, (_, unit: string) => unit[0]);
+
 function renderEvent(event: TimelineEvent, i: number): HTMLElement {
   const n = i + 1;
   const update = (patch: Partial<TimelineEvent>) => {
@@ -141,7 +144,7 @@ function renderEvent(event: TimelineEvent, i: number): HTMLElement {
     edited();
   };
   const time = h("input", {
-    type: "text", class: "at", value: formatDuration(event.at), "aria-label": `Time of step ${n}`,
+    type: "text", class: "at", value: shortTime(event.at), "aria-label": `Time of step ${n}`,
     input: () => {
       const at = parseDuration(time.value);
       time.setAttribute("aria-invalid", String(at === undefined));
@@ -172,7 +175,7 @@ function renderEvent(event: TimelineEvent, i: number): HTMLElement {
       select(EVENTS, event.kind, `What happens in step ${n}`, (kind) => update({ kind } as Partial<TimelineEvent>)), remove);
   }
   const visitor = h("input", { type: "text", value: event.visitor, maxlength: "40", "aria-label": `Visitor in step ${n}`, placeholder: "Visitor", input: () => update({ visitor: visitor.value.trim() }) });
-  const headers = h("textarea", { rows: "1", spellcheck: "false", autocapitalize: "off", placeholder: "Request headers, one per line", "aria-label": `Request headers in step ${n}`, input: () => { fit(headers); update({ headers: headers.value }); } });
+  const headers = h("textarea", { rows: "1", spellcheck: "false", autocapitalize: "off", placeholder: "Request headers", "aria-label": `Request headers in step ${n}`, input: () => { fit(headers); update({ headers: headers.value }); } });
   headers.value = event.headers;
   requestAnimationFrame(() => fit(headers));
   return h("li", { class: "edit" }, time, visitor, select(LOAD_OPTIONS, event.load, `Kind of load in step ${n}`, (load) => update({ load } as Partial<TimelineEvent>)), remove, headers);

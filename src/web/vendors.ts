@@ -4,7 +4,7 @@ export const VENDORS: { name: string; facts: { text: string; url: string }[] }[]
     name: "Cloudflare",
     facts: [
       { text: "Does not cache HTML or JSON by default. It decides by file extension.", url: "https://developers.cloudflare.com/cache/concepts/default-cache-behavior/" },
-      { text: "Does not cache a response with Set-Cookie under its default settings.", url: "https://developers.cloudflare.com/cache/concepts/default-cache-behavior/" },
+      { text: "With Origin Cache Control on, does not cache a response with Set-Cookie. With it off, may cache the response with the cookie removed.", url: "https://developers.cloudflare.com/cache/concepts/cache-control/" },
       { text: "Does not use Vary by default, except for Vary: Accept-Encoding, Vary for images, or where a cache rule turns it on.", url: "https://developers.cloudflare.com/cache/concepts/cache-control/" },
       { text: "Reads Cloudflare-CDN-Cache-Control first, then CDN-Cache-Control, then Cache-Control.", url: "https://developers.cloudflare.com/cache/concepts/cdn-cache-control/" },
       { text: "With no caching headers, keeps a 200 for 120 minutes and a 404 for 3 minutes, where the file type is cached at all.", url: "https://developers.cloudflare.com/cache/concepts/default-cache-behavior/" },

@@ -44,6 +44,10 @@ test("values that caches ignore", () => {
   expect(ids("Pragma: no-cache")).toContain("warning:pragma");
   expect(ids("???")).toContain("warning:unreadable");
 });
+test("CDN-Cache-Control that undoes private (RFC 9213 §2.2)", () => {
+  expect(ids(`${HTML}Cache-Control: private\nCDN-Cache-Control: max-age=60`)).toContain("info:cdn-override");
+  expect(ids(`${HTML}Cache-Control: private\nCDN-Cache-Control: private`)).not.toContain("info:cdn-override");
+});
 test("things worth knowing", () => {
   expect(ids("Last-Modified: Mon, 05 Jan 2026 08:00:00 GMT")).toContain("warning:heuristic");
   expect(ids("Cache-Control: max-age=60")).toEqual(["info:no-validator"]);

@@ -62,6 +62,10 @@ export function lint(scenario: Scenario): Warning[] {
     add("danger", "set-cookie", "Set-Cookie on a response the CDN may store", "Set-Cookie does not prevent caching, so one visitor's cookie can be sent to others. Add private or no-store, or drop the cookie from cacheable responses.", RULES.setCookie);
   }
 
+  if (edge.field === "CDN-Cache-Control" && sharedStores && (cc.has("private") || cc.has("no-store"))) {
+    add("info", "cdn-override", `CDN-Cache-Control overrides ${cc.has("no-store") ? "no-store" : "private"} for the CDN`, "A CDN that supports this field ignores Cache-Control, so it may keep the response. Put private or no-store in CDN-Cache-Control as well if it should not.", RULES.targeted);
+  }
+
   // Vary.
   const vary = varyNames(headers);
   if (vary.includes("*")) {
