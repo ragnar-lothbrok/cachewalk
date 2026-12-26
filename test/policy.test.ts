@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { type CacheKind, currentAge, freshness, mayStore, parseMessage } from "../src/engine";
-import { START } from "./helpers";
+import { type CacheKind, currentAge, freshness, mayStore, parseMessage } from "../src/engine/index.ts";
+import { START } from "./helpers.ts";
 
 const DATE = "Date: Mon, 05 Jan 2026 09:00:00 GMT";
 const life = (kind: CacheKind, text: string, status = 200) => {

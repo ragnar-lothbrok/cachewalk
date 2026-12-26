@@ -1,5 +1,5 @@
-import { type Directives, type HeaderList, get, has, parseCacheControl, parseDate, parseTargeted, seconds, splitList } from "./headers";
-import { type Rule, RULES } from "./rules";
+import { type Directives, type HeaderList, get, has, parseCacheControl, parseDate, parseTargeted, seconds, splitList } from "./headers.ts";
+import { type Rule, RULES } from "./rules.ts";
 
 export type CacheKind = "private" | "shared";
 

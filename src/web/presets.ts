@@ -1,4 +1,4 @@
-import type { LoadMode, Scenario, TimelineEvent } from "../engine";
+import type { LoadMode, Scenario, TimelineEvent } from "../engine/index.ts";
 
 const M = 60, H = 3600, D = 86400;
 const START = Date.UTC(2026, 0, 5, 9, 0, 0) / 1000;

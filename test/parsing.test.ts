@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { etagMatches, formatDuration, parseCacheControl, parseDate, parseDuration, parseMessage, parseTargeted, seconds, varyMismatch } from "../src/engine";
+import { etagMatches, formatDuration, parseCacheControl, parseDate, parseDuration, parseMessage, parseTargeted, seconds, varyMismatch } from "../src/engine/index.ts";
 
 describe("pasted text", () => {
   test("reads a status line, curl -v prefixes and repeated fields", () => {

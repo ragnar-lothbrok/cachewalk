@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
-import { simulate } from "../src/engine";
-import { PRESETS } from "../src/web/presets";
-import { decode, encode, findSecrets, redact } from "../src/web/share";
-import { get, scenario } from "./helpers";
+import { simulate } from "../src/engine/index.ts";
+import { PRESETS } from "../src/web/presets.ts";
+import { decode, encode, findSecrets, redact } from "../src/web/share.ts";
+import { get, scenario } from "./helpers.ts";
 
 describe("share links", () => {
   test("every preset survives a round trip", () => {

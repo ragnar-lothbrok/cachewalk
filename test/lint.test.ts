@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { type Scenario, lint } from "../src/engine";
-import { get, scenario } from "./helpers";
+import { type Scenario, lint } from "../src/engine/index.ts";
+import { get, scenario } from "./helpers.ts";
 
 const ids = (response: string, extra: Partial<Scenario> = {}, events = [get(0)]) => lint(scenario(response, events, extra)).map((w) => `${w.severity}:${w.id}`);
 const HTML = "Content-Type: text/html\nETag: \"a\"\n";

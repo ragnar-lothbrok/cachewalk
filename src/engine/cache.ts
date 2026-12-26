@@ -1,7 +1,7 @@
-import { formatDuration } from "./duration";
-import { type Directives, type HeaderList, etagMatches, get, has, parseCacheControl, parseDate, seconds, withHeader, without } from "./headers";
-import { type CacheKind, type Freshness, type Reason, currentAge, freshness, mayStore, policyFor, staleForbidden, varyMismatch, varyNames } from "./policy";
-import { RULES } from "./rules";
+import { formatDuration } from "./duration.ts";
+import { type Directives, type HeaderList, etagMatches, get, has, parseCacheControl, parseDate, seconds, withHeader, without } from "./headers.ts";
+import { type CacheKind, type Freshness, type Reason, currentAge, freshness, mayStore, policyFor, staleForbidden, varyMismatch, varyNames } from "./policy.ts";
+import { RULES } from "./rules.ts";
 
 /** What a response is a copy of, so the simulator can tell who sees what. */
 export interface Body {
@@ -82,11 +82,15 @@ const isFailure = (status: number) => [0, 500, 502, 503, 504].includes(status);
 export class Cache {
   private entries: Entry[] = [];
 
-  constructor(
-    readonly name: "browser" | "cdn",
-    private readonly options: CacheOptions,
-    private readonly upstream: Upstream,
-  ) {}
+  readonly name: "browser" | "cdn";
+  private readonly options: CacheOptions;
+  private readonly upstream: Upstream;
+
+  constructor(name: "browser" | "cdn", options: CacheOptions, upstream: Upstream) {
+    this.name = name;
+    this.options = options;
+    this.upstream = upstream;
+  }
 
   private get kind(): CacheKind {
     return this.name === "cdn" ? "shared" : "private";

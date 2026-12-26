@@ -1,8 +1,8 @@
-import { formatDuration } from "./duration";
-import { get, has, parseCacheControl, parseMessage, parseTargeted, seconds, splitList } from "./headers";
-import { type Reason, freshness, mayStore, policyFor, staleForbidden, varyNames } from "./policy";
-import { RULES } from "./rules";
-import { type Scenario, clockStart } from "./simulate";
+import { formatDuration } from "./duration.ts";
+import { get, has, parseCacheControl, parseMessage, parseTargeted, seconds, splitList } from "./headers.ts";
+import { type Reason, freshness, mayStore, policyFor, staleForbidden, varyNames } from "./policy.ts";
+import { RULES } from "./rules.ts";
+import { type Scenario, clockStart } from "./simulate.ts";
 
 export interface Warning extends Reason {
   id: string;

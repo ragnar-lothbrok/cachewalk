@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { get, on, path, paths, rule, run, step } from "./helpers";
+import { get, on, path, paths, rule, run, step } from "./helpers.ts";
 
 const E = 'ETag: "a"\n';
 

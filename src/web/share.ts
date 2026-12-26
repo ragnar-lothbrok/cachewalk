@@ -1,4 +1,4 @@
-import { type LoadMode, type Scenario, type TimelineEvent, parseMessage } from "../engine";
+import { type LoadMode, type Scenario, type TimelineEvent, parseMessage } from "../engine/index.ts";
 
 const LIMIT = 50_000;
 export const MAX_EVENTS = 100;

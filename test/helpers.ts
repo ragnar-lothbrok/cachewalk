@@ -1,4 +1,4 @@
-import { type RequestResult, type Scenario, type TimelineEvent, simulate } from "../src/engine";
+import { type RequestResult, type Scenario, type TimelineEvent, simulate } from "../src/engine/index.ts";
 
 export const START = Date.UTC(2026, 0, 5, 9, 0, 0) / 1000;
 

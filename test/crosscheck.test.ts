@@ -5,8 +5,8 @@
  */
 import CachePolicy from "http-cache-semantics";
 import { expect, test } from "vitest";
-import { type CacheKind, type HeaderList, currentAge, freshness, mayStore, policyFor, seconds, staleForbidden } from "../src/engine";
-import { START } from "./helpers";
+import { type CacheKind, type HeaderList, currentAge, freshness, mayStore, policyFor, seconds, staleForbidden } from "../src/engine/index.ts";
+import { START } from "./helpers.ts";
 
 const CACHE_CONTROL = [
   "", "max-age=100", "s-maxage=50", "max-age=100, s-maxage=50", "no-cache", "no-cache, max-age=100", "no-store, max-age=100",

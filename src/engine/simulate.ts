@@ -1,7 +1,7 @@
-import { Cache, type LoadMode, type Request, type Response, type Step, notModified } from "./cache";
-import { type HeaderList, formatDate, get, has, only, parseDate, parseMessage, withHeader, without } from "./headers";
-import { type Reason } from "./policy";
-import { RULES } from "./rules";
+import { Cache, type LoadMode, type Request, type Response, type Step, notModified } from "./cache.ts";
+import { type HeaderList, formatDate, get, has, only, parseDate, parseMessage, withHeader, without } from "./headers.ts";
+import { type Reason } from "./policy.ts";
+import { RULES } from "./rules.ts";
 
 export type TimelineEvent =
   | { at: number; kind: "request"; visitor: string; load: LoadMode; headers: string }
@@ -66,7 +66,10 @@ class Origin {
   private readonly base: number;
   private readonly pastedAge: number;
 
-  constructor(private readonly scenario: Scenario) {
+  private readonly scenario: Scenario;
+
+  constructor(scenario: Scenario) {
+    this.scenario = scenario;
     const message = parseMessage(scenario.response);
     this.status = message.status ?? 200;
     this.headers = message.headers;

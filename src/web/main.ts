@@ -1,10 +1,10 @@
 import {
   type Outcome, type Reason, type RequestResult, type Result, type Rule, type Scenario, type Step, type TimelineEvent,
   RULES, formatDuration, lint, parseDuration, simulate,
-} from "../engine";
-import { PRESETS } from "./presets";
-import { MAX_EVENTS, decode, encode, findSecrets, redact } from "./share";
-import { VENDORS } from "./vendors";
+} from "../engine/index.ts";
+import { PRESETS } from "./presets.ts";
+import { MAX_EVENTS, decode, encode, findSecrets, redact } from "./share.ts";
+import { VENDORS } from "./vendors.ts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
