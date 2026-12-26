@@ -1,0 +1,31 @@
+{
+  "name": "cachewalk",
+  "version": "0.1.0",
+  "description": "See how browser and CDN caches treat an HTTP response over time, and which rule decided it.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "author": "Raghunandan Gupta",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ragnar-lothbrok/cachewalk.git"
+  },
+  "homepage": "https://ragnar-lothbrok.github.io/cachewalk/",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/http-cache-semantics": "^4.2.0",
+    "http-cache-semantics": "^4.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

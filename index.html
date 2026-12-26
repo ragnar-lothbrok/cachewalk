@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>cachewalk: see how caches treat a response</title>
+    <meta name="description" content="Paste response headers, set up a timeline of requests, and see what the browser cache and the CDN cache do at each step, with the RFC rule behind it." />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./src/web/style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <h1>cachewalk</h1>
+        <p>What do the browser cache and the CDN do with this response, and why?</p>
+      </div>
+      <div class="actions">
+        <button id="share" type="button" class="primary">Copy link</button>
+        <a href="https://github.com/ragnar-lothbrok/cachewalk">Source</a>
+      </div>
+    </header>
+
+    <main>
+      <section class="setup" aria-label="Setup">
+        <label class="field" for="preset">Start from an example</label>
+        <select id="preset"></select>
+        <p id="about" class="hint"></p>
+
+        <label class="field" for="response">Response headers from the origin</label>
+        <textarea id="response" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="response-hint"></textarea>
+        <p id="response-hint" class="hint">Paste them from <code>curl -I</code> or your browser's network panel. Nothing leaves this page.</p>
+
+        <fieldset>
+          <legend class="field">The set-up</legend>
+          <label class="check"><input type="checkbox" id="personal" /> <span>The page is different for each visitor</span></label>
+          <label class="check"><input type="checkbox" id="cdn" /> <span>There is a CDN in front of the origin</span></label>
+          <label class="check"><input type="checkbox" id="obeys" /> <span>The CDN obeys <code>Cache-Control</code> sent by browsers</span></label>
+          <label class="check"><input type="checkbox" id="disconnected" /> <span>Caches may serve stale copies when nothing answers</span></label>
+        </fieldset>
+
+        <h2 class="field" id="timeline-title">Timeline</h2>
+        <p class="hint">Times count from the start: <code>90s</code>, <code>5 min</code>, <code>1h 30m</code>, <code>2d</code>.</p>
+        <ol id="events" class="events" aria-labelledby="timeline-title"></ol>
+        <div class="row">
+          <button id="add-request" type="button">Add request</button>
+          <button id="add-change" type="button">Add origin or CDN event</button>
+        </div>
+      </section>
+
+      <section class="output" aria-label="Result">
+        <h2>Check these headers</h2>
+        <div id="warnings"></div>
+        <h2>What happens</h2>
+        <p id="summary" class="summary" role="status"></p>
+        <ol id="results" class="results"></ol>
+        <details class="vendors">
+          <summary>Where real CDNs differ from this</summary>
+          <div id="vendors"></div>
+        </details>
+      </section>
+    </main>
+
+    <footer>
+      <p>Follows <a href="https://www.rfc-editor.org/rfc/rfc9111.html">RFC 9111</a>, <a href="https://www.rfc-editor.org/rfc/rfc9110.html">9110</a>, <a href="https://www.rfc-editor.org/rfc/rfc5861.html">5861</a>, <a href="https://www.rfc-editor.org/rfc/rfc8246.html">8246</a> and <a href="https://www.rfc-editor.org/rfc/rfc9213.html">9213</a>. It models one URL, GET requests and a network that takes no time. A real browser or CDN can behave differently.</p>
+    </footer>
+
+    <dialog id="share-dialog" aria-labelledby="share-title">
+      <h2 id="share-title">These headers may hold private values</h2>
+      <p>Anyone with the link can read everything you pasted. Found in: <strong id="share-found"></strong></p>
+      <p>Removing them keeps equal values equal, so the result stays the same.</p>
+      <div class="row">
+        <button type="button" class="primary" data-choice="remove">Remove them and copy</button>
+        <button type="button" data-choice="keep">Copy with the values</button>
+        <button type="button" data-choice="cancel">Cancel</button>
+      </div>
+    </dialog>
+    <div id="toast" class="toast" role="status"></div>
+    <noscript>This page needs JavaScript to run the simulation.</noscript>
+    <script type="module" src="./src/web/main.ts"></script>
+  </body>
+</html>
