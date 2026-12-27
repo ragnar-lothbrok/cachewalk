@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>cachewalk engine reference</title>
+    <meta name="description" content="The data format of a cachewalk scenario, the results of simulate and lint, every warning, and the share link format." />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'" />
+    <link rel="icon" href="../icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="./index.html">cachewalk docs</a>
+      <nav aria-label="Documentation">
+        <a href="./index.html">Overview</a>
+        <a href="./engine.html" aria-current="page">Engine reference</a>
+        <a href="../">Open the app</a>
+        <a href="https://github.com/ragnar-lothbrok/cachewalk">Source</a>
+      </nav>
+    </header>
+    <main>
+      <h1>Engine reference</h1>
+      <p class="lead">The engine is the part of cachewalk that knows the caching rules. It has two main functions: <code>simulate</code> plays a timeline, and <code>lint</code> checks the headers. This page describes what goes in and what comes out.</p>
+      <p>The engine is the folder <code>src/engine</code>. It has no dependencies and is not published as a package, so import it from a clone or copy the folder. The supported Node.js versions run the TypeScript files directly, and so does any bundler that understands TypeScript.</p>
+<pre><code>import { lint, simulate, type Scenario } from "./src/engine/index.ts";
+
+const scenario: Scenario = {
+  response: 'Cache-Control: max-age=60\nETag: "a"',
+  personal: false,
+  cdn: true,
+  cdnObeysRequests: false,
+  staleWhenDisconnected: false,
+  start: 1767603600,
+  events: [
+    { at: 0, kind: "request", visitor: "Asha", load: "normal", headers: "" },
+    { at: 90, kind: "request", visitor: "Asha", load: "normal", headers: "" },
+  ],
+};
+
+const results = simulate(scenario);
+const warnings = lint(scenario);</code></pre>
+      <p>A longer example with its output is in <a href="https://github.com/ragnar-lothbrok/cachewalk#worked-example">the README</a>.</p>
+
+      <h2 id="scenario">The scenario</h2>
+      <p>A scenario is a plain object, so it can be stored as JSON.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>response</code></td><td>string</td><td>The response headers of the origin, one per line. A status line such as <code>HTTP/2 404</code> is optional, and the status is 200 without one. The <code>&lt; </code> prefix of <code>curl -v</code> is accepted. Lines that are not headers are skipped, and <code>lint</code> reports them.</td></tr>
+            <tr><td><code>personal</code></td><td>boolean</td><td>The origin produces a different page for each visitor. The results then say whose page each visitor saw.</td></tr>
+            <tr><td><code>cdn</code></td><td>boolean</td><td>There is a shared CDN cache between the browsers and the origin.</td></tr>
+            <tr><td><code>cdnObeysRequests</code></td><td>boolean</td><td>The CDN acts on <code>Cache-Control</code> in requests, for example on a reload. The standard leaves this to the cache.</td></tr>
+            <tr><td><code>staleWhenDisconnected</code></td><td>boolean</td><td>A cache may serve a stale copy when nothing answers, even without <code>stale-if-error</code>.</td></tr>
+            <tr><td><code>start</code></td><td>number</td><td>The clock at time 0, in seconds since 1970. It is only used when the headers have no <code>Date</code>. With a <code>Date</code>, time 0 is that date plus any <code>Age</code>.</td></tr>
+            <tr><td><code>events</code></td><td>array</td><td>The timeline. Events are played in order of <code>at</code>, and events at the same time keep the order of the array.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="events">Events</h3>
+      <p>Every event has <code>at</code>, the time in seconds from the start, and a <code>kind</code>.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th><code>kind</code></th><th>Other fields</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>request</code></td><td><code>visitor</code>, <code>load</code>, <code>headers</code></td><td>A visitor asks for the page. <code>visitor</code> is a name, and each name has a browser cache of its own. <code>headers</code> holds request headers, one per line, or an empty string.</td></tr>
+            <tr><td><code>change</code></td><td></td><td>The origin serves the next version of the page from now on. If the headers have an <code>ETag</code> or <code>Last-Modified</code>, it changes too.</td></tr>
+            <tr><td><code>fail</code></td><td></td><td>Every request that reaches the origin gets a 503, until <code>recover</code>.</td></tr>
+            <tr><td><code>down</code></td><td></td><td>Nothing answers at the origin, until <code>recover</code>. The CDN reports this to browsers as 504.</td></tr>
+            <tr><td><code>recover</code></td><td></td><td>Ends <code>fail</code> or <code>down</code>.</td></tr>
+            <tr><td><code>purge</code></td><td></td><td>Empties the CDN cache. Browser caches keep their copies.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><code>load</code> says how the visitor opened the page:</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th><code>load</code></th><th>What the browser does</th></tr></thead>
+          <tbody>
+            <tr><td><code>normal</code></td><td>Uses its stored copy if the rules allow it.</td></tr>
+            <tr><td><code>reload</code></td><td>Checks its stored copy before using it, and sends <code>Cache-Control: max-age=0</code> unless the request has a <code>Cache-Control</code> already. A fresh copy marked <code>immutable</code> is used without a check.</td></tr>
+            <tr><td><code>hard</code></td><td>Skips its own cache and sends <code>Cache-Control: no-cache</code> and <code>Pragma: no-cache</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The browser cache adds <code>If-None-Match</code> and <code>If-Modified-Since</code> by itself when it checks a copy. If you put them, or <code>Range</code>, in the request headers, they are dropped.</p>
+
+      <h2 id="simulate">Results of <code>simulate</code></h2>
+      <p><code>simulate(scenario)</code> returns one result per event, in the order they were played. Every result has <code>kind</code>, <code>at</code>, <code>index</code> (the position of the event in <code>scenario.events</code>) and <code>currentVersion</code> (the version the origin would serve at that moment, starting at 1). A result for a request also has these fields:</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>visitor</code>, <code>load</code></td><td>Copied from the event.</td></tr>
+            <tr><td><code>steps</code></td><td>What each cache did, in order: the path of the request first, then any refresh in the background.</td></tr>
+            <tr><td><code>origin</code></td><td>One entry for each time the origin was asked: <code>status</code>, and <code>background</code> when the visitor did not wait for it. Empty when a cache answered alone.</td></tr>
+            <tr><td><code>seen.status</code></td><td>The status the visitor got. 0 means nothing answered.</td></tr>
+            <tr><td><code>seen.version</code></td><td>The version of the page the visitor saw. Missing when they got an error.</td></tr>
+            <tr><td><code>seen.outdated</code></td><td>True when that version is older than <code>currentVersion</code>.</td></tr>
+            <tr><td><code>seen.age</code></td><td>The <code>Age</code> of the response they got, in seconds.</td></tr>
+            <tr><td><code>seen.madeFor</code></td><td>In a <code>personal</code> scenario, the visitor the page was made for.</td></tr>
+            <tr><td><code>alerts</code></td><td>Filled when a visitor got a page, or a <code>Set-Cookie</code> header, that was produced for someone else. Each has <code>severity</code>, <code>text</code> and <code>rule</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 id="steps">Steps</h3>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>cache</code></td><td><code>browser</code> or <code>cdn</code>.</td></tr>
+            <tr><td><code>outcome</code></td><td>One of the six values in the next table.</td></tr>
+            <tr><td><code>background</code></td><td>True for work done after the visitor had their answer, as with <code>stale-while-revalidate</code>.</td></tr>
+            <tr><td><code>text</code></td><td>The reason, as a sentence.</td></tr>
+            <tr><td><code>rule</code></td><td>The section of the standard that decided it: <code>label</code> such as "RFC 9111 §4.2", <code>title</code> and <code>url</code>.</td></tr>
+            <tr><td><code>age</code>, <code>lifetime</code></td><td>Age and freshness lifetime, in seconds, of the stored copy that was found. Missing when nothing was stored.</td></tr>
+            <tr><td><code>stored</code></td><td>What the cache did with the response that came back: <code>kept</code>, a reason with its rule, the new <code>lifetime</code>, and <code>alwaysCheck</code> when <code>no-cache</code> applies.</td></tr>
+            <tr><td><code>notes</code></td><td>Extra remarks, each with <code>text</code> and <code>rule</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th><code>outcome</code></th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>hit</code></td><td>Answered from a fresh stored copy, without asking anyone.</td></tr>
+            <tr><td><code>stale</code></td><td>Answered from a stale stored copy, because a directive or a setting allowed it.</td></tr>
+            <tr><td><code>revalidated</code></td><td>Asked whether the stored copy is still good, got a 304, and used the copy.</td></tr>
+            <tr><td><code>miss</code></td><td>Fetched a full response and kept it.</td></tr>
+            <tr><td><code>bypass</code></td><td>Passed the request on and did not keep the response.</td></tr>
+            <tr><td><code>error</code></td><td>Could not get a response and had no copy it was allowed to use.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="warnings">Warnings from <code>lint</code></h2>
+      <p><code>lint(scenario)</code> looks at the headers and settings and returns warnings, most serious first. Each has <code>id</code>, <code>severity</code> (<code>danger</code>, <code>warning</code> or <code>info</code>), <code>title</code>, <code>text</code> and <code>rule</code>.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th><code>id</code></th><th>Severity</th><th>Raised when</th></tr></thead>
+          <tbody>
+            <tr id="warn-personal-shared"><td><code>personal-shared</code></td><td>danger</td><td>The page is marked as different per visitor, and a shared cache may store it. It is a warning when <code>Vary</code> names <code>Cookie</code>, <code>Authorization</code> or <code>*</code>.</td></tr>
+            <tr id="warn-set-cookie"><td><code>set-cookie</code></td><td>danger</td><td><code>Set-Cookie</code> is on a response that a shared cache may store.</td></tr>
+            <tr id="warn-long-html"><td><code>long-html</code></td><td>warning</td><td>An HTML response stays fresh in browsers for an hour or more, without <code>no-cache</code>.</td></tr>
+            <tr id="warn-heuristic"><td><code>heuristic</code></td><td>warning</td><td>No lifetime was sent, so caches guess one from <code>Last-Modified</code>.</td></tr>
+            <tr id="warn-vary-wide"><td><code>vary-wide</code></td><td>warning</td><td><code>Vary</code> names <code>User-Agent</code>, <code>Cookie</code>, <code>Referer</code>, <code>X-Forwarded-For</code>, <code>Accept-Language</code> or <code>Authorization</code>.</td></tr>
+            <tr id="warn-vary-star"><td><code>vary-star</code></td><td>warning</td><td>The response has <code>Vary: *</code>, which never matches another request.</td></tr>
+            <tr id="warn-no-store-conflict"><td><code>no-store-conflict</code></td><td>warning</td><td><code>no-store</code> stands next to directives that it cancels, such as <code>max-age</code>.</td></tr>
+            <tr id="warn-private-conflict"><td><code>private-conflict</code></td><td>warning</td><td><code>private</code> stands next to <code>public</code> or <code>s-maxage</code>.</td></tr>
+            <tr id="warn-stale-blocked"><td><code>stale-blocked</code></td><td>warning</td><td><code>stale-while-revalidate</code> or <code>stale-if-error</code> cannot work in the CDN, because <code>s-maxage</code>, <code>must-revalidate</code>, <code>proxy-revalidate</code> or <code>no-cache</code> forbids stale copies there.</td></tr>
+            <tr id="warn-bad-number"><td><code>bad-number</code></td><td>warning</td><td>A directive that takes seconds has a value that is not a whole number.</td></tr>
+            <tr id="warn-bad-cdn-field"><td><code>bad-cdn-field</code></td><td>warning</td><td><code>CDN-Cache-Control</code> is empty or not valid, so it is ignored.</td></tr>
+            <tr id="warn-bad-etag"><td><code>bad-etag</code></td><td>warning</td><td>The <code>ETag</code> value is not in quotes.</td></tr>
+            <tr id="warn-pragma"><td><code>pragma</code></td><td>warning</td><td>The response has <code>Pragma: no-cache</code> and no <code>Cache-Control</code>.</td></tr>
+            <tr id="warn-unreadable"><td><code>unreadable</code></td><td>warning</td><td>A pasted line is not a header and was skipped.</td></tr>
+            <tr id="warn-no-cache"><td><code>no-cache</code></td><td>info</td><td><code>no-cache</code> is used without <code>no-store</code>, so a copy is still stored. It is a warning on a personal page without <code>private</code>.</td></tr>
+            <tr id="warn-cdn-override"><td><code>cdn-override</code></td><td>info</td><td><code>CDN-Cache-Control</code> lets the CDN store a response that <code>Cache-Control</code> marks <code>private</code> or <code>no-store</code>.</td></tr>
+            <tr id="warn-cookie-request"><td><code>cookie-request</code></td><td>info</td><td>Requests in the timeline carry cookies, and a shared cache may store the response.</td></tr>
+            <tr id="warn-age-penalty"><td><code>age-penalty</code></td><td>info</td><td>The CDN keeps the response longer than browsers do, so copies can reach a browser already stale.</td></tr>
+            <tr id="warn-no-validator"><td><code>no-validator</code></td><td>info</td><td>There is no <code>ETag</code> or <code>Last-Modified</code>, so a stale copy cannot be checked.</td></tr>
+            <tr id="warn-immutable-alone"><td><code>immutable-alone</code></td><td>info</td><td><code>immutable</code> is used without a lifetime, so it does nothing.</td></tr>
+            <tr id="warn-unknown-directive"><td><code>unknown-directive</code></td><td>info</td><td>A directive is not one the engine knows. Caches ignore those.</td></tr>
+            <tr id="warn-age-present"><td><code>age-present</code></td><td>info</td><td>The pasted headers include <code>Age</code>, so they came through a cache.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="share">Share links</h2>
+      <p>The app stores a scenario in the part of the address after <code>#</code>, which browsers do not send to the server. The format is <code>#s=</code> followed by base64url text, without padding, of a JSON array in UTF-8:</p>
+<pre><code>[1, response, flags, start, events]</code></pre>
+      <ul>
+        <li><code>1</code> is the version of the format.</li>
+        <li><code>flags</code> is a string of four characters, each <code>0</code> or <code>1</code>, for <code>personal</code>, <code>cdn</code>, <code>cdnObeysRequests</code> and <code>staleWhenDisconnected</code>.</li>
+        <li>A request is <code>[at, visitor, load, headers]</code>. Any other event is <code>[at, kind]</code>.</li>
+      </ul>
+      <p>This fragment holds one response header and two requests by Asha, the second a reload after 90 seconds:</p>
+<pre><code id="share-example">#s=WzEsIkNhY2hlLUNvbnRyb2w6IG1heC1hZ2U9NjAiLCIwMTAwIiwxNzY3NjAzNjAwLFtbMCwiQXNoYSIsIm5vcm1hbCIsIiJdLFs5MCwiQXNoYSIsInJlbG9hZCIsIiJdXV0</code></pre>
+      <p>The app refuses a link that is longer than 50,000 characters, has more than 100 events, or does not have this shape. Visitor names are cut to 40 characters.</p>
+
+      <h2 id="other">Other exports</h2>
+      <p>The engine also exports the pieces that <code>simulate</code> and <code>lint</code> are built from. They are useful in tests and small tools, but may change between versions.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Function</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>parseMessage</code></td><td>Reads pasted headers into a status, a list of headers and a list of lines it could not read.</td></tr>
+            <tr><td><code>parseCacheControl</code></td><td>Reads a <code>Cache-Control</code> value into a map of directives.</td></tr>
+            <tr><td><code>parseTargeted</code></td><td>Reads a <code>CDN-Cache-Control</code> value with the stricter syntax, or returns nothing when it is not valid.</td></tr>
+            <tr><td><code>freshness</code></td><td>The freshness lifetime of a response for a private or a shared cache, with the reason.</td></tr>
+            <tr><td><code>mayStore</code></td><td>Whether a private or a shared cache may store a response, with the reason.</td></tr>
+            <tr><td><code>currentAge</code></td><td>The age calculation of RFC 9111 section 4.2.3.</td></tr>
+            <tr><td><code>parseDuration</code>, <code>formatDuration</code></td><td>Turn text such as <code>1h 30m</code> into seconds, and back.</td></tr>
+            <tr><td><code>RULES</code></td><td>Every section of the standards that the engine cites, each with a label, a title and a link.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </main>
+    <footer>
+      <p>cachewalk is open source under the MIT licence. It shows what the HTTP caching standards say. A real browser or CDN can behave differently.</p>
+    </footer>
+  </body>
+</html>

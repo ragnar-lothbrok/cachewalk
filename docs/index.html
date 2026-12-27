@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>cachewalk: what it is and how it works</title>
+    <meta name="description" content="cachewalk shows what a browser cache and a CDN cache do with an HTTP response over time, and which rule decided it." />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'" />
+    <link rel="icon" href="../icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="./index.html">cachewalk docs</a>
+      <nav aria-label="Documentation">
+        <a href="./index.html" aria-current="page">Overview</a>
+        <a href="./engine.html">Engine reference</a>
+        <a href="../">Open the app</a>
+        <a href="https://github.com/ragnar-lothbrok/cachewalk">Source</a>
+      </nav>
+    </header>
+    <main>
+      <h1>See what caches do with your response, and why</h1>
+      <p class="lead">cachewalk plays a timeline of requests through a browser cache and a CDN cache. For each request it shows who answered, how old the copy was, which version of the page the visitor saw, and the rule in the HTTP standards that decided it.</p>
+      <div class="actions">
+        <a class="button" href="../">Open the app</a>
+        <a href="./engine.html">Use the engine in your own code</a>
+      </div>
+      <figure>
+        <img src="./screenshot.png" width="1280" height="1000" alt="The cachewalk page. On the left are pasted response headers and a timeline of three requests. On the right are two warnings and the result of each request, where the second visitor is shown a page that was made for the first." />
+        <figcaption>A logged-in page with <code>max-age=300</code> and no <code>private</code>. The CDN keeps it, and Ben is shown the page made for Asha.</figcaption>
+      </figure>
+
+      <h2>Who it is for</h2>
+      <ul>
+        <li>Developers choosing <code>Cache-Control</code> headers for a page, an asset or an API, who want to see the effect before they deploy.</li>
+        <li>People looking into a report such as "users still see the old page" or "someone saw another person's account".</li>
+        <li>Anyone learning HTTP caching who wants to try a header and see what changes.</li>
+      </ul>
+
+      <h2>What you can do</h2>
+      <ul class="cards">
+        <li><strong>Paste headers</strong>From <code>curl -I</code>, <code>curl -v</code> or the network panel of your browser. A status line is optional.</li>
+        <li><strong>Build a timeline</strong>Requests by named visitors, as a normal load, a reload or a hard reload, each with request headers of its own.</li>
+        <li><strong>Change the world</strong>Change the page on the origin, make the origin fail or stop answering, bring it back, or purge the CDN.</li>
+        <li><strong>Read the reason</strong>Each step says hit, miss, stale, revalidated (304), bypassed or error, with a sentence of explanation and a link to the RFC section.</li>
+        <li><strong>Catch mistakes</strong>Warnings for personal pages in a shared cache, <code>Set-Cookie</code> on cacheable responses, HTML kept too long, and about twenty more.</li>
+        <li><strong>Share a set-up</strong>A link holds everything after the <code>#</code>. The page offers to remove cookies and tokens before it copies the link.</li>
+      </ul>
+
+      <h2>How the parts fit</h2>
+      <ol class="flow">
+        <li><strong>Visitor</strong>Each named visitor has a browser cache of their own.</li>
+        <li><strong>Browser cache</strong>A private cache. It also knows about reload and hard reload.</li>
+        <li><strong>CDN cache</strong>One shared cache for all visitors. You can switch it off.</li>
+        <li><strong>Origin</strong>Made up from the headers you paste. It can change, fail and recover.</li>
+      </ol>
+      <p>A request goes from left to right until something can answer it. Every stop records what it did and why. The code has the same split:</p>
+      <ul>
+        <li><strong>The engine</strong> (<code>src/engine</code>) holds all the caching rules. It is plain TypeScript with no dependencies and no page code, and it runs in Node as well as in a browser. See the <a href="./engine.html">engine reference</a>.</li>
+        <li><strong>The page</strong> (<code>src/web</code>) is the editor, the result view, the examples and the share links. It is a static site with no server. Nothing you paste is sent anywhere.</li>
+      </ul>
+
+      <h2>What it covers</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Topic</th><th>Standard</th></tr></thead>
+          <tbody>
+            <tr><td>Storing and reuse</td><td>Freshness, age, guessed lifetimes, <code>Vary</code> and <code>Authorization</code>, from <a href="https://www.rfc-editor.org/rfc/rfc9111.html">RFC 9111</a> sections 3 to 4.2</td></tr>
+            <tr><td>Response directives</td><td><code>max-age</code>, <code>s-maxage</code>, <code>no-cache</code>, <code>no-store</code>, <code>private</code>, <code>public</code>, <code>must-revalidate</code>, <code>proxy-revalidate</code>, from RFC 9111 section 5.2.2</td></tr>
+            <tr><td>Request directives</td><td><code>max-age</code>, <code>max-stale</code>, <code>min-fresh</code>, <code>no-cache</code>, <code>no-store</code>, from RFC 9111 section 5.2.1</td></tr>
+            <tr><td>Checking a copy</td><td><code>ETag</code>, <code>Last-Modified</code> and 304 responses, from RFC 9111 section 4.3 and <a href="https://www.rfc-editor.org/rfc/rfc9110.html">RFC 9110</a> section 13</td></tr>
+            <tr><td>Stale serving</td><td><code>stale-while-revalidate</code> and <code>stale-if-error</code>, from <a href="https://www.rfc-editor.org/rfc/rfc5861.html">RFC 5861</a></td></tr>
+            <tr><td>Reloads</td><td><code>immutable</code>, from <a href="https://www.rfc-editor.org/rfc/rfc8246.html">RFC 8246</a></td></tr>
+            <tr><td>CDN-only rules</td><td><code>CDN-Cache-Control</code>, with its stricter syntax, from <a href="https://www.rfc-editor.org/rfc/rfc9213.html">RFC 9213</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>What it does not do</h2>
+      <ul>
+        <li>It shows what the standards say. Real browsers and CDNs differ in places. The app lists some differences for three CDNs, each linked to the vendor's documentation, but it does not simulate them.</li>
+        <li>It never sends a request. The origin and the CDN are models that run in your browser.</li>
+        <li>It models one URL and <code>GET</code> requests. There are no range requests and no invalidation after <code>POST</code>.</li>
+        <li>It has one CDN cache. Real CDNs have many locations, each with a copy of its own.</li>
+        <li>The network takes no time, so requests never overlap, and caches never run out of space.</li>
+        <li>Service workers and the back/forward cache and memory cache of a browser are not modelled.</li>
+      </ul>
+
+      <h2>Run it yourself</h2>
+      <p>You need Node.js 22.18 or later in the 22 line, any 24, or 26 and later.</p>
+<pre><code>git clone https://github.com/ragnar-lothbrok/cachewalk.git
+cd cachewalk
+npm ci
+npm run dev</code></pre>
+      <p>The <a href="https://github.com/ragnar-lothbrok/cachewalk#readme">README</a> has the other commands, and <a href="https://github.com/ragnar-lothbrok/cachewalk/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> explains how to propose a change.</p>
+    </main>
+    <footer>
+      <p>cachewalk is open source under the MIT licence. It shows what the HTTP caching standards say. A real browser or CDN can behave differently.</p>
+    </footer>
+  </body>
+</html>

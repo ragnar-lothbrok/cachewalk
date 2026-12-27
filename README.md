@@ -1,25 +1,42 @@
 # cachewalk
 
-See how a browser cache and a CDN cache treat an HTTP response over time, and why.
+cachewalk shows what a browser cache and a CDN cache do with an HTTP response over time, and why. It is for developers who choose `Cache-Control` headers, for people looking into reports such as "users still see the old page", and for anyone learning how HTTP caching works.
 
-**[Open cachewalk](https://ragnar-lothbrok.github.io/cachewalk/)**
+**[Open the app](https://ragnar-lothbrok.github.io/cachewalk/)** · [Docs and engine reference](docs/index.html) · [Contributing](CONTRIBUTING.md)
 
 Paste response headers, set up a timeline of requests, and play it. For each request you see:
 
-- what the browser cache and the CDN cache did: hit, miss, stale, revalidated (304) or bypassed
+- what the browser cache and the CDN cache did: hit, miss, stale, revalidated (304), bypassed or error
 - how old the stored copy was, and how long it was allowed to live
 - which version of the page the visitor saw, and whether it was out of date
 - the rule that decided it, with a link to the RFC section
 
-It also warns about common mistakes, such as a logged-in page that a CDN may keep, or HTML that stays in browsers for a day.
-
 ![cachewalk showing a logged-in page leaking to a second visitor through the CDN](docs/screenshot.png)
+
+## Features
+
+- **Two caches.** A private browser cache per visitor and one shared CDN cache, which you can switch off.
+- **A timeline you control.** Requests by named visitors as a normal load, a reload or a hard reload, each with request headers of its own. The page can change on the origin, the origin can fail, stop answering and recover, and the CDN can be purged.
+- **A reason for every step.** Each step has a sentence of explanation and a link to the section of RFC 9111, 9110, 5861, 8246 or 9213 that decided it.
+- **Warnings about common mistakes.** 22 checks, among them personal pages that a shared cache may keep, `Set-Cookie` on cacheable responses, `no-cache` mistaken for `no-store`, HTML kept in browsers for hours, and `Vary` on headers that split the cache too much. The [engine reference](docs/engine.html) lists them all.
+- **Nine examples.** Hashed assets, HTML pages, an API with stale serving, logged-in pages done right and wrong, `CDN-Cache-Control`, `Vary`, and a response with no caching headers.
+- **Share links.** The whole set-up is kept in the address after `#`. The app offers to remove cookies and tokens before it copies the link.
+- **Vendor notes.** A list of places where Cloudflare, Fastly and Amazon CloudFront say they differ from the standard, each linked to the vendor's documentation.
+- **An engine you can use in code.** The rules are a TypeScript module with no dependencies and no page code.
+- Works on narrow screens and follows the light or dark setting of the device.
+
+## Requirements
+
+- To use the app: a current browser. It was checked in Chrome. The styles use `light-dark()`, which browsers support from 2024 on.
+- To run or change it: Node.js 22.18 or later in the 22 line, any 24, or 26 and later, with npm. The test runner does not support 23 or 25.
+
+There is no server, database or account.
 
 ## Quick start
 
 The quickest way is the [live page](https://ragnar-lothbrok.github.io/cachewalk/). Pick an example, then change it. Everything runs in your browser and nothing you paste is sent anywhere.
 
-To run it yourself you need Node.js 22.18 or later in the 22 line, any 24, or 26 and later. The test runner does not support 23 or 25.
+To run it yourself:
 
 ```sh
 git clone https://github.com/ragnar-lothbrok/cachewalk.git
@@ -28,7 +45,20 @@ npm ci
 npm run dev
 ```
 
-`npm run dev` prints the address to open. `npm test` runs the tests, and `npm run build` writes a static site to `dist/`.
+`npm run dev` prints the address to open. The docs pages are at `docs/` under that address.
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Starts the page with live reload |
+| `npm test` | Runs all the tests |
+| `npm run typecheck` | Checks the types |
+| `npm run build` | Checks the types, then writes the app and the docs pages to `dist/` |
+| `npm run preview` | Serves `dist/` as the published site would look |
+| `npm run example` | Runs the worked example below |
+
+## Configuration
+
+There is nothing to configure: no environment variables, keys or settings files. The choices you make in the page (the four tick boxes and the timeline) are part of the scenario and travel with a share link.
 
 ## Timeline events
 
@@ -47,9 +77,9 @@ Each visitor has a separate browser cache. All visitors share the CDN cache.
 
 ## Use the engine in code
 
-The engine in [`src/engine`](src/engine) is plain TypeScript with no dependencies and no UI code. It is not published to npm, so copy the folder or import it from a clone. The Node.js versions above run it directly, without a build step.
+The engine in [`src/engine`](src/engine) is plain TypeScript with no dependencies and no page code. It is not published to npm, so copy the folder or import it from a clone. The Node.js versions above run it directly, without a build step.
 
-`simulate(scenario)` returns one result per event, with what each cache did, the reason and the rule. `lint(scenario)` returns warnings about the headers.
+`simulate(scenario)` returns one result per event, with what each cache did, the reason and the rule. `lint(scenario)` returns warnings about the headers. The [engine reference](docs/engine.html) describes every field, every warning and the share link format.
 
 ### Worked example
 
@@ -170,6 +200,15 @@ Where the standard leaves a choice, this is what cachewalk does:
 
 The origin is made up from your headers. `Date` moves with the clock, `Expires` keeps its distance from `Date`, and each change to the page gives it a new `ETag` and `Last-Modified`.
 
+## What is simulated, not real
+
+cachewalk never sends a request. Everything in the result comes from a model:
+
+- **The origin** is made up from the headers you paste. It has no content, only a version number that goes up when you add a "page changes" event.
+- **The browser cache and the CDN cache** are the same model of the standard with different settings. They are not a real browser or a real CDN, and no vendor's behaviour is built in.
+- **Visitors** are names. Each name gets a browser cache of its own.
+- **The vendor notes** are a fixed list, read from each vendor's documentation on 26 December 2026. They do not change the result.
+
 ## Limits
 
 - This shows what the standards say. Real browsers and CDNs differ in places. The page lists some differences for Cloudflare, Fastly and CloudFront, each linked to the vendor's documentation, but does not simulate them.
@@ -183,11 +222,43 @@ The origin is made up from your headers. `Date` moves with the clock, `Expires` 
 
 **Copy link** puts the whole set-up in the part of the URL after `#`, which browsers do not send to the server. Anyone who has the link can read it. If your headers seem to contain cookies, tokens or keys, cachewalk asks first and offers to remove them. The check goes by header names and common token shapes, so look over what you pasted as well.
 
+## Project layout
+
+| Path | What is in it |
+| --- | --- |
+| `src/engine/` | The caching rules: header parsing, storing and freshness, the cache, the timeline player, the warnings. No page code and no dependencies |
+| `src/web/` | The page: editor and result view, examples, share links, vendor notes, styles |
+| `index.html` | The page shell |
+| `examples/` | The worked example, which a test runs |
+| `test/` | The tests |
+| `docs/` | The docs pages, as plain HTML and CSS with no build step, and the screenshot |
+| `public/` | The icon |
+| `.github/workflows/ci.yml` | Runs the tests and the build, then publishes `dist/` to GitHub Pages from `main` |
+
 ## Tests
 
-Tests of the caching rules name the RFC section they cover. The rest cover the page examples, share links, removal of private values and input parsing, where no RFC section applies, and a few combined timelines and header warnings. One test runs the worked example above and checks that this README shows its code and output.
+`npm test` runs 88 tests in 8 files.
 
-Another compares the engine with [http-cache-semantics](https://github.com/kornelski/http-cache-semantics) over a grid of responses. The two differ in seven known ways, listed with reasons in [`test/crosscheck.test.ts`](test/crosscheck.test.ts), and any new difference fails the test.
+| File | Tests | What it covers |
+| --- | --- | --- |
+| `test/parsing.test.ts` | 12 | Reading pasted headers, `Cache-Control`, `CDN-Cache-Control`, dates, entity tags, durations |
+| `test/policy.test.ts` | 15 | Freshness lifetime, what may be stored, the age calculation |
+| `test/timeline.test.ts` | 34 | Whole timelines: each directive, `Vary`, checking copies, stale serving, failures, who sees what |
+| `test/lint.test.ts` | 9 | The warnings |
+| `test/web.test.ts` | 10 | Share links, removal of private values, the examples in the page |
+| `test/crosscheck.test.ts` | 1 | A comparison with another library, described below |
+| `test/readme.test.ts` | 1 | Runs the worked example and checks that this README shows its code and output |
+| `test/docs.test.ts` | 6 | Checks the docs pages against the code: every warning, field and event is listed, the share link example opens, and links exist |
+
+Tests of the caching rules name the RFC section they cover. The rest cover the page examples, share links, removal of private values and input parsing, where no RFC section applies, and a few combined timelines and header warnings.
+
+The comparison test checks the engine against [http-cache-semantics](https://github.com/kornelski/http-cache-semantics) over a grid of responses. The two differ in seven known ways, listed with reasons in [`test/crosscheck.test.ts`](test/crosscheck.test.ts), and any new difference fails the test.
+
+There is no automated browser test. The page is checked by hand at desktop and phone width before a release.
+
+## Contributing
+
+Bug reports and changes are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains the set-up, the conventions and what a reviewer looks for.
 
 ## Licence
 
