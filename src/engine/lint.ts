@@ -142,3 +142,33 @@ export function lint(scenario: Scenario): Warning[] {
   const rank = { danger: 0, warning: 1, info: 2 };
   return out.sort((a, b) => rank[a.severity] - rank[b.severity]);
 }
+
+const DAY = 86400;
+
+/** Mistakes in the headers of the file that the page loads, and in how it is released. */
+export function lintAsset(scenario: Scenario): Warning[] {
+  const asset = scenario.asset;
+  if (!asset) return [];
+  const own = lint({ ...scenario, response: asset.response, personal: false, asset: undefined, compareWith: undefined });
+  const out: Warning[] = [];
+  const add = (severity: Warning["severity"], id: string, title: string, text: string, rule: Warning["rule"]) =>
+    out.push({ severity, id, title, text, rule });
+
+  const { status = 200, headers } = parseMessage(asset.response);
+  const res = { status, headers };
+  const cc = parseCacheControl(get(headers, "cache-control"));
+  const life = freshness("private", res, clockStart({ ...scenario, response: asset.response }));
+  const stored = mayStore("private", [], res).store && !cc.has("no-cache");
+
+  if (asset.naming === "fixed" && stored && life.seconds >= HOUR) {
+    add("warning", "asset-fixed-long", `The file keeps its name, and browsers hold it for ${formatDuration(life.seconds)}`, "After a release, a visitor can get the new page with the old file until this runs out, and you cannot clear their browser. Give every release a new file name, or use no-cache for this file.", life.rule);
+  }
+  if (asset.naming === "hashed" && !asset.keepOld) {
+    add("warning", "asset-old-removed", "Old files are removed at release", "A page from before the release, still held by a browser or the CDN, asks for a file that is gone. Keep old files for at least as long as a copy of the page can live.", RULES.fresh);
+  }
+  if (asset.naming === "hashed" && (!stored || life.seconds < DAY)) {
+    add("info", "asset-hashed-short", "A file with a new name per release can be kept much longer", "Its content never changes under the same name, so a long lifetime such as max-age=31536000 with immutable is safe and saves requests.", RULES.immutable);
+  }
+  const rank = { danger: 0, warning: 1, info: 2 };
+  return [...out, ...own].sort((a, b) => rank[a.severity] - rank[b.severity]);
+}

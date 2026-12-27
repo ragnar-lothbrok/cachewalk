@@ -18,6 +18,7 @@
       </div>
       <div class="actions">
         <button id="share" type="button" class="primary">Copy link</button>
+        <button id="copy-report" type="button">Copy as Markdown</button>
         <a href="./docs/">Docs</a>
         <a href="https://github.com/ragnar-lothbrok/cachewalk">Source</a>
       </div>
@@ -39,7 +40,29 @@
           <label class="check"><input type="checkbox" id="cdn" /> <span>There is a CDN in front of the origin</span></label>
           <label class="check"><input type="checkbox" id="obeys" /> <span>The CDN obeys <code>Cache-Control</code> sent by browsers</span></label>
           <label class="check"><input type="checkbox" id="disconnected" /> <span>Caches may serve stale copies when nothing answers</span></label>
+          <label class="check"><input type="checkbox" id="shield" /> <span>The CDN has a second layer in front of the origin (a shield)</span></label>
+          <label class="check"><input type="checkbox" id="locations" /> <span>Visitors reach different CDN locations</span></label>
+          <label class="check"><input type="checkbox" id="has-asset" /> <span>The page loads a file, such as a script</span></label>
+          <label class="check"><input type="checkbox" id="has-compare" /> <span>Compare with a second set of headers</span></label>
         </fieldset>
+
+        <div id="asset-box" hidden>
+          <label class="field" for="asset-response">Response headers of the file</label>
+          <textarea id="asset-response" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+          <label class="field" for="asset-naming">Name of the file</label>
+          <select id="asset-naming">
+            <option value="fixed">The same name on every release (app.js)</option>
+            <option value="hashed">A new name on every release (app.v2.js)</option>
+          </select>
+          <label class="check"><input type="checkbox" id="asset-keep" /> <span>Old files stay on the origin after a release</span></label>
+          <p class="hint">Each "page changes" step in the timeline is a release: the page and the file change together.</p>
+        </div>
+
+        <div id="compare-box" hidden>
+          <label class="field" for="compare-response">Other response headers for the page</label>
+          <textarea id="compare-response" rows="5" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="compare-hint"></textarea>
+          <p id="compare-hint" class="hint">The same timeline is played with these headers, and the two results are shown next to each other.</p>
+        </div>
 
         <h2 class="field" id="timeline-title">Timeline</h2>
         <p class="hint">Times count from the start: <code>90s</code>, <code>5 min</code>, <code>1h 30m</code>, <code>2d</code>.</p>
@@ -53,6 +76,7 @@
       <section class="output" aria-label="Result">
         <h2>Check these headers</h2>
         <div id="warnings"></div>
+        <div id="comparison"></div>
         <h2>What happens</h2>
         <p id="summary" class="summary" role="status"></p>
         <ol id="results" class="results"></ol>
@@ -64,17 +88,25 @@
     </main>
 
     <footer>
-      <p>Follows <a href="https://www.rfc-editor.org/rfc/rfc9111.html">RFC 9111</a>, <a href="https://www.rfc-editor.org/rfc/rfc9110.html">9110</a>, <a href="https://www.rfc-editor.org/rfc/rfc5861.html">5861</a>, <a href="https://www.rfc-editor.org/rfc/rfc8246.html">8246</a> and <a href="https://www.rfc-editor.org/rfc/rfc9213.html">9213</a>. It models one URL, GET requests and a network that takes no time. A real browser or CDN can behave differently.</p>
+      <p>Follows <a href="https://www.rfc-editor.org/rfc/rfc9111.html">RFC 9111</a>, <a href="https://www.rfc-editor.org/rfc/rfc9110.html">9110</a>, <a href="https://www.rfc-editor.org/rfc/rfc5861.html">5861</a>, <a href="https://www.rfc-editor.org/rfc/rfc8246.html">8246</a> and <a href="https://www.rfc-editor.org/rfc/rfc9213.html">9213</a>. It models one page and at most one file that it loads, GET requests and a network that takes no time. A real browser or CDN can behave differently.</p>
     </footer>
 
     <dialog id="share-dialog" aria-labelledby="share-title">
       <h2 id="share-title">These headers may hold private values</h2>
-      <p>Anyone with the link can read everything you pasted. Found in: <strong id="share-found"></strong></p>
+      <p>Anyone you send this to can read everything you pasted. Found in: <strong id="share-found"></strong></p>
       <p>Removing them keeps equal values equal, so the result stays the same.</p>
       <div class="row">
         <button type="button" class="primary" data-choice="remove">Remove them and copy</button>
         <button type="button" data-choice="keep">Copy with the values</button>
         <button type="button" data-choice="cancel">Cancel</button>
+      </div>
+    </dialog>
+    <dialog id="report-dialog" aria-labelledby="report-title">
+      <h2 id="report-title">Copying was blocked</h2>
+      <p>Select the text below and copy it yourself.</p>
+      <textarea id="report-text" rows="12" readonly aria-label="The result as Markdown"></textarea>
+      <div class="row">
+        <button type="button" class="primary" id="report-close">Close</button>
       </div>
     </dialog>
     <div id="toast" class="toast" role="status"></div>

@@ -5,3 +5,6 @@ export * from "./cache.ts";
 export * from "./simulate.ts";
 export * from "./lint.ts";
 export * from "./duration.ts";
+export * from "./compare.ts";
+export * from "./scenario.ts";
+export * from "./report.ts";

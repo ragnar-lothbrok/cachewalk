@@ -28,8 +28,13 @@ export interface Request {
 
 export type Outcome = "hit" | "stale" | "revalidated" | "miss" | "bypass" | "error";
 
+/** A browser cache, a CDN cache close to visitors, or a second CDN layer close to the origin. */
+export type CacheName = "browser" | "cdn" | "shield";
+
 export interface Step extends Reason {
-  cache: "browser" | "cdn";
+  cache: CacheName;
+  /** For a CDN cache: the location that answered, when the timeline names locations. */
+  location?: string;
   outcome: Outcome;
   /** True for a stale-while-revalidate refresh that the visitor did not wait for. */
   background: boolean;
@@ -78,22 +83,24 @@ type Verdict = Reason & { use: "fresh" | "stale" | "refresh-later" | "validate" 
 const CONDITIONAL = ["if-none-match", "if-modified-since"];
 /** RFC 5861 §4: the errors that stale-if-error covers. Status 0 is "no answer". */
 const isFailure = (status: number) => [0, 500, 502, 503, 504].includes(status);
+/** An error answer that carries no copy of anything, such as the 404 for a file that was removed. */
+const isGone = (res: Response) => res.status >= 400 && !res.body;
 
 export class Cache {
   private entries: Entry[] = [];
 
-  readonly name: "browser" | "cdn";
+  readonly name: CacheName;
   private readonly options: CacheOptions;
   private readonly upstream: Upstream;
 
-  constructor(name: "browser" | "cdn", options: CacheOptions, upstream: Upstream) {
+  constructor(name: CacheName, options: CacheOptions, upstream: Upstream) {
     this.name = name;
     this.options = options;
     this.upstream = upstream;
   }
 
   private get kind(): CacheKind {
-    return this.name === "cdn" ? "shared" : "private";
+    return this.name === "browser" ? "private" : "shared";
   }
 
   clear() {
@@ -120,6 +127,7 @@ export class Cache {
       step.rule = RULES.reqNoCache;
       const res = this.upstream(req, ctx);
       if (isFailure(res.status)) return this.fail(step, res);
+      if (isGone(res)) return this.gone(req, res, step);
       this.keep(req, asked, res, step, ctx.now);
       return res;
     }
@@ -275,6 +283,8 @@ export class Cache {
       return res;
     }
 
+    if (isGone(res)) return this.gone(req, res, step);
+
     if (entry) {
       step.text += etag || modified
         ? " It no longer matches, so a full new copy came back."
@@ -361,10 +371,19 @@ export class Cache {
     const what = res.status === 0 ? "Nothing answered" : `The answer was ${res.status}`;
     step.text = entry ? `${step.text} ${what}, and the stale copy may not be used.` : `${step.text} ${what}.`.trim();
     if (res.status !== 0) return res;
-    if (this.name === "cdn") {
+    if (this.name !== "browser") {
       step.text += " The CDN reports this as 504.";
       return { status: 504, headers: [] };
     }
+    return res;
+  }
+
+  /** The origin no longer has this URL. The copy that would have been used is dropped. */
+  private gone(req: Request, res: Response, step: Step): Response {
+    step.outcome = "error";
+    step.text = `${step.text} The answer was ${res.status}.`.trim();
+    this.entries = this.entries.filter((e) => varyMismatch(e.vary, e.requestHeaders, req.headers));
+    step.stored = { kept: false, text: `The ${res.status} came without a lifetime, so it is not kept and the next request asks again.`, rule: RULES.heuristic };
     return res;
   }
 

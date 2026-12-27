@@ -1,6 +1,7 @@
 import {
-  type Outcome, type Reason, type RequestResult, type Result, type Rule, type Scenario, type Step, type TimelineEvent,
-  RULES, formatDuration, lint, parseDuration, simulate,
+  type AssetResult, type CacheName, type Outcome, type Reason, type RequestResult, type Result, type Rule, type Scenario, type Step,
+  type TimelineEvent, type Warning,
+  RULES, compare, formatDuration, lint, lintAsset, parseDuration, report, simulate, totals,
 } from "../engine/index.ts";
 import { PRESETS } from "./presets.ts";
 import { MAX_EVENTS, decode, encode, findSecrets, redact } from "./share.ts";
@@ -37,58 +38,110 @@ const EVENTS = {
   purge: "The CDN cache is purged",
 };
 
+const PLACES: Record<CacheName, string> = { browser: "Browser", cdn: "CDN", shield: "Shield" };
+const place = (s: Step) => (s.location ? `${PLACES[s.cache]} (${s.location})` : PLACES[s.cache]);
+const DEFAULT_ASSET = { response: 'HTTP/2 200\nContent-Type: text/javascript\nCache-Control: max-age=86400\nETag: "app-1"', naming: "fixed", keepOld: true } as const;
+
 let state: Scenario = structuredClone(PRESETS[0].scenario);
+/** Whether the timeline shows a CDN location for each request. */
+let showLocations = false;
 
 // ---------- results ----------
 
+const warningList = (warnings: Warning[]) =>
+  warnings.length
+    ? warnings.map((w) => h("div", { class: `warning ${w.severity}` },
+        h("h3", {}, h("span", { class: "level" }, { danger: "Problem", warning: "Warning", info: "Note" }[w.severity]), ` ${w.title}`), reason(w)))
+    : [h("p", { class: "hint" }, "No common mistakes found.")];
+
+function summaryText(results: Result[]) {
+  const t = totals(results);
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  if (!t.requests) return "Add a request to the timeline to see what happens.";
+  const extra = [t.leaks > 0 && `${t.leaks} got another visitor's data`, t.broken > 0 && `${t.broken} got a file that did not fit the page`].filter(Boolean);
+  return `${count(t.requests, "request", "requests")}. ${t.waited} waited for the origin, ${t.outdated} saw an old version` + (extra.length ? `, and ${extra.join(", and ")}.` : ".");
+}
+
 function renderResults() {
   const results = simulate(state);
-  const requests = results.filter((r): r is RequestResult => r.kind === "request");
-  const reached = requests.filter((r) => r.origin.some((o) => !o.background)).length;
-  const old = requests.filter((r) => r.seen.outdated).length;
-  const leaks = requests.filter((r) => r.alerts.length).length;
-  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  $("summary").textContent = requests.length
-    ? `${count(requests.length, "request", "requests")}. ${reached} waited for the origin, ${old} saw an old version` + (leaks ? `, and ${leaks} got another visitor's data.` : ".")
-    : "Add a request to the timeline to see what happens.";
+  $("summary").textContent = summaryText(results);
   $("results").replaceChildren(...results.map(renderResult));
-
-  const warnings = lint(state);
   $("warnings").replaceChildren(
-    ...(warnings.length
-      ? warnings.map((w) => h("div", { class: `warning ${w.severity}` },
-          h("h3", {}, h("span", { class: "level" }, { danger: "Problem", warning: "Warning", info: "Note" }[w.severity]), ` ${w.title}`), reason(w)))
-      : [h("p", { class: "hint" }, "No common mistakes found.")]),
+    ...warningList(lint(state)),
+    ...(state.asset ? [h("h3", { class: "group" }, "The file the page loads"), ...warningList(lintAsset(state))] : []),
+  );
+  renderComparison();
+}
+
+/** The same timeline with the other headers, next to the result above. */
+function renderComparison() {
+  if (state.compareWith === undefined) return $("comparison").replaceChildren();
+  const c = compare(state);
+  const changed = c.rows.filter((r) => r.differs).length;
+  const cell = (text: string, differs: boolean) => h("td", { class: differs ? "differs" : "" }, text);
+  $("comparison").replaceChildren(
+    h("h2", {}, "Compared with the other headers"),
+    h("p", { class: "summary" }, c.rows.length
+      ? changed ? `${changed} of ${c.rows.length} requests go differently.` : "Every request goes the same way with both sets of headers."
+      : "Add a request to the timeline to compare."),
+    h("div", { class: "scroll" }, h("table", { class: "compare" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Request"), h("th", {}, "These headers"), h("th", {}, "Other headers"))),
+      h("tbody", {}, ...c.rows.map((row) => h("tr", {},
+        h("td", {}, h("span", { class: "when" }, formatDuration(row.at)), row.visitor || "Someone"), cell(row.a.text, false),
+        cell(row.differs ? `${row.b.text} (differs)` : row.b.text, row.differs)))),
+      h("tfoot", {}, h("tr", {}, h("td", {}, "Requests that reached the origin"), h("td", {}, String(c.totals.a.originRequests)), h("td", {}, String(c.totals.b.originRequests)))))),
+    h("p", { class: "hint" }, `With the other headers: ${summaryText(c.b)}`),
+    h("h3", { class: "group" }, "Checks for the other headers"),
+    ...warningList(lint({ ...state, response: state.compareWith })),
   );
 }
 
 function renderResult(r: Result): HTMLElement {
   if (r.kind !== "request") {
     return h("li", { class: "event" }, h("span", { class: "time" }, formatDuration(r.at)),
-      h("p", {}, r.kind === "change" ? `The page changes on the origin. It is now version ${r.currentVersion}.` : `${EVENTS[r.kind]}.`));
+      h("p", {}, r.kind !== "change" ? `${EVENTS[r.kind]}.`
+        : state.asset ? `A new release goes out. The page and its file are now version ${r.currentVersion}.`
+        : `The page changes on the origin. It is now version ${r.currentVersion}.`));
   }
-  const main = r.steps.filter((s) => !s.background);
-  const later = r.steps.filter((s) => s.background);
-  const direct = r.origin.find((o) => !o.background);
-  const background = r.origin.find((o) => o.background);
-  const stops: HTMLElement[] = main.map((s) => stop(s.cache === "browser" ? "Browser" : "CDN", s.outcome, NAMES[s.outcome]));
-  if (state.cdn && !main.some((s) => s.cache === "cdn")) stops.push(stop("CDN", "idle", "Not asked"));
-  stops.push(stop("Origin", direct ? (isError(direct.status) ? "error" : "asked") : "idle", direct ? statusText(direct.status) : "Not asked"));
-
   return h("li", { class: "request" },
     h("span", { class: "time" }, formatDuration(r.at)),
     h("div", { class: "card" },
       h("div", { class: "head" }, h("h3", {}, `${r.visitor || "Someone"} ${LOADS[r.load]}`), seen(r)),
       ...r.alerts.map((a) => h("div", { class: "alert" }, reason(a))),
-      h("ul", { class: "path", "aria-label": "Path of the request" }, ...stops),
-      ...main.map(renderStep),
-      later.length > 0 && h("div", { class: "later" },
-        h("h4", {}, `Afterwards, in the background${background ? ` (origin: ${statusText(background.status)})` : ""}`), ...later.map(renderStep)),
+      ...walk(r, "Path of the request"),
+      r.asset && renderAsset(r, r.asset),
     ));
 }
 
+/** The stops a request passed, then the reason at each one, then what happened afterwards. */
+function walk(r: { steps: Step[]; origin: { status: number; background: boolean }[] }, label: string): Child[] {
+  const main = r.steps.filter((s) => !s.background);
+  const later = r.steps.filter((s) => s.background);
+  const direct = r.origin.find((o) => !o.background);
+  const background = r.origin.find((o) => o.background);
+  const stops: HTMLElement[] = main.map((s) => stop(place(s), s.outcome, NAMES[s.outcome]));
+  if (state.cdn && !main.some((s) => s.cache === "cdn")) stops.push(stop("CDN", "idle", "Not asked"));
+  if (state.cdn && state.shield && !main.some((s) => s.cache === "shield")) stops.push(stop("Shield", "idle", "Not asked"));
+  stops.push(stop("Origin", direct ? (isError(direct.status) ? "error" : "asked") : "idle", direct ? statusText(direct.status) : "Not asked"));
+  return [
+    h("ul", { class: "path", "aria-label": label }, ...stops),
+    ...main.map(renderStep),
+    later.length > 0 && h("div", { class: "later" },
+      h("h4", {}, `Afterwards, in the background${background ? ` (origin: ${statusText(background.status)})` : ""}`), ...later.map(renderStep)),
+  ];
+}
+
+function renderAsset(r: RequestResult, asset: AssetResult) {
+  const verdict = asset.fits === "match" ? `Version ${asset.seen.version}, which fits the page`
+    : asset.fits === "mismatch" ? `Version ${asset.seen.version}, but the page is version ${r.seen.version}`
+    : asset.seen.status === 404 ? "Not found (404), so the page is broken" : "Could not be loaded, so the page is broken";
+  return h("div", { class: "file" },
+    h("div", { class: "head" }, h("h4", {}, "File ", h("code", {}, asset.name)), h("p", { class: `seen ${asset.fits === "match" ? "" : asset.fits === "mismatch" ? "old" : "bad"}` }, verdict)),
+    ...walk(asset, `Path of the request for ${asset.name}`));
+}
+
 const isError = (status: number) => status === 0 || status >= 500;
-const statusText = (status: number) => (status === 0 ? "No answer" : status === 304 ? "304, unchanged" : status === 200 ? "200, full copy" : String(status));
+const statusText = (status: number) => (status === 0 ? "No answer" : status === 304 ? "304, unchanged" : status === 200 ? "200, full copy" : status === 404 ? "404, not found" : String(status));
 const stop = (name: string, kind: string, text: string) => h("li", { class: `stop ${kind}` }, h("span", { class: "who" }, name), h("span", { class: "what" }, text));
 
 function seen(r: RequestResult) {
@@ -102,7 +155,7 @@ function seen(r: RequestResult) {
 }
 
 function renderStep(s: Step) {
-  const who = s.cache === "browser" ? "Browser" : "CDN";
+  const who = place(s);
   return h("div", { class: "step" },
     h("p", { class: "reason" }, h("strong", {}, who), s.background ? ` (${NAMES[s.outcome].toLowerCase().replace(" (304)", "")})` : "", ": ", `${s.text} `, ruleLink(s.rule)),
     s.age !== undefined && s.lifetime !== undefined && s.rule !== RULES.noCache && meter(s.age, s.lifetime),
@@ -178,7 +231,17 @@ function renderEvent(event: TimelineEvent, i: number): HTMLElement {
   const headers = h("textarea", { rows: "1", spellcheck: "false", autocapitalize: "off", placeholder: "Request headers", "aria-label": `Request headers in step ${n}`, input: () => { fit(headers); update({ headers: headers.value }); } });
   headers.value = event.headers;
   requestAnimationFrame(() => fit(headers));
-  return h("li", { class: "edit" }, time, visitor, select(LOAD_OPTIONS, event.load, `Kind of load in step ${n}`, (load) => update({ load } as Partial<TimelineEvent>)), remove, headers);
+  const location = h("input", {
+    type: "text", class: "place", value: event.location ?? "", maxlength: "40", "aria-label": `CDN location in step ${n}`, placeholder: "CDN location, for example Mumbai",
+    input: () => {
+      const value = location.value.trim();
+      if (value) event.location = value;
+      else delete event.location;
+      edited();
+    },
+  });
+  return h("li", { class: "edit" }, time, visitor, select(LOAD_OPTIONS, event.load, `Kind of load in step ${n}`, (load) => update({ load } as Partial<TimelineEvent>)), remove,
+    showLocations && state.cdn && location, headers);
 }
 
 function fit(area: HTMLTextAreaElement) {
@@ -193,11 +256,32 @@ function select<T extends string>(options: Record<T, string>, value: T, label: s
 }
 
 const FLAGS = { personal: "personal", cdn: "cdn", obeys: "cdnObeysRequests", disconnected: "staleWhenDisconnected" } as const;
+const area = (id: string) => $<HTMLTextAreaElement>(id);
+const box = (id: string) => $<HTMLInputElement>(id);
+
+/** Shows the parts of the form that the current scenario uses. */
+function renderOptions() {
+  for (const id of ["obeys", "shield", "locations"]) box(id).disabled = !state.cdn;
+  box("shield").checked = Boolean(state.shield);
+  box("locations").checked = showLocations;
+  box("has-asset").checked = Boolean(state.asset);
+  box("has-compare").checked = state.compareWith !== undefined;
+  $("asset-box").hidden = !state.asset;
+  $("compare-box").hidden = state.compareWith === undefined;
+  if (state.asset) {
+    if (area("asset-response").value !== state.asset.response) area("asset-response").value = state.asset.response;
+    $<HTMLSelectElement>("asset-naming").value = state.asset.naming;
+    box("asset-keep").checked = state.asset.keepOld;
+    box("asset-keep").disabled = state.asset.naming !== "hashed";
+  }
+  if (state.compareWith !== undefined && area("compare-response").value !== state.compareWith) area("compare-response").value = state.compareWith;
+}
 
 function renderAll() {
-  $<HTMLTextAreaElement>("response").value = state.response;
-  for (const [id, key] of Object.entries(FLAGS)) $<HTMLInputElement>(id).checked = state[key];
-  $<HTMLInputElement>("obeys").disabled = !state.cdn;
+  area("response").value = state.response;
+  for (const [id, key] of Object.entries(FLAGS)) box(id).checked = state[key];
+  showLocations = state.events.some((e) => e.kind === "request" && e.location);
+  renderOptions();
   renderEvents();
   renderResults();
 }
@@ -206,7 +290,7 @@ function renderAll() {
 function edited() {
   $<HTMLSelectElement>("preset").value = "";
   $("about").textContent = "";
-  $<HTMLInputElement>("obeys").disabled = !state.cdn;
+  renderOptions();
   renderResults();
 }
 
@@ -235,14 +319,17 @@ function askAboutSecrets(found: string[]): Promise<string> {
   return new Promise((resolve) => dialog.addEventListener("close", () => resolve(dialog.returnValue), { once: true }));
 }
 
-async function share() {
+/** The scenario to hand out: as it is, with private values removed, or nothing. */
+async function forSharing(): Promise<Scenario | undefined> {
   const found = findSecrets(state);
-  let shared = state;
-  if (found.length) {
-    const choice = await askAboutSecrets(found);
-    if (choice === "remove") shared = redact(state);
-    else if (choice !== "keep") return;
-  }
+  if (!found.length) return state;
+  const choice = await askAboutSecrets(found);
+  return choice === "remove" ? redact(state) : choice === "keep" ? state : undefined;
+}
+
+async function share() {
+  const shared = await forSharing();
+  if (!shared) return;
   const hash = `#${encode(shared)}`;
   // Before this point the address bar never holds what was pasted.
   history.replaceState(null, "", hash);
@@ -251,6 +338,20 @@ async function share() {
     toast("Link copied");
   } catch {
     toast("Copying was blocked. The link is in the address bar.");
+  }
+}
+
+async function copyReport() {
+  const shared = await forSharing();
+  if (!shared) return;
+  const text = report(shared);
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Result copied as Markdown");
+  } catch {
+    area("report-text").value = text;
+    $<HTMLDialogElement>("report-dialog").showModal();
+    area("report-text").select();
   }
 }
 
@@ -289,6 +390,45 @@ for (const [id, key] of Object.entries(FLAGS)) {
     edited();
   });
 }
+const toggle = (id: string, apply: (on: boolean) => void) =>
+  $(id).addEventListener("change", () => {
+    apply(box(id).checked);
+    renderEvents();
+    edited();
+  });
+toggle("shield", (on) => {
+  if (on) state.shield = true;
+  else delete state.shield;
+});
+toggle("locations", (on) => {
+  showLocations = on;
+  if (!on) for (const e of state.events) if (e.kind === "request") delete e.location;
+});
+toggle("has-asset", (on) => {
+  if (on) state.asset = { ...DEFAULT_ASSET };
+  else delete state.asset;
+});
+toggle("has-compare", (on) => {
+  if (on) state.compareWith = state.response;
+  else delete state.compareWith;
+});
+toggle("asset-keep", (on) => {
+  if (state.asset) state.asset.keepOld = on;
+});
+$("asset-naming").addEventListener("change", () => {
+  if (state.asset) state.asset.naming = $<HTMLSelectElement>("asset-naming").value === "hashed" ? "hashed" : "fixed";
+  edited();
+});
+area("asset-response").addEventListener("input", () => {
+  if (state.asset) state.asset.response = area("asset-response").value;
+  edited();
+});
+area("compare-response").addEventListener("input", () => {
+  state.compareWith = area("compare-response").value;
+  edited();
+});
+$("copy-report").addEventListener("click", () => void copyReport());
+$("report-close").addEventListener("click", () => $<HTMLDialogElement>("report-dialog").close());
 $("add-request").addEventListener("click", () => addEvent((at) => ({ at, kind: "request", visitor: "Asha", load: "normal", headers: "" })));
 $("add-change").addEventListener("click", () => addEvent((at) => ({ at, kind: "change" })));
 $("share").addEventListener("click", () => void share());

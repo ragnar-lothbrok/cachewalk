@@ -15,11 +15,16 @@ Paste response headers, set up a timeline of requests, and play it. For each req
 
 ## Features
 
-- **Two caches.** A private browser cache per visitor and one shared CDN cache, which you can switch off.
+- **Two kinds of cache.** A private browser cache per visitor and a shared CDN cache, which you can switch off.
+- **CDN locations and a shield.** Send each request through a named CDN location with a copy of its own, and put a second CDN layer in front of the origin, to see why a change reaches some visitors later than others.
+- **A page with the file it loads.** Add a script with a fixed name or a new name on every release, and see when a visitor gets a page and a file that do not belong together, or a file that is gone.
+- **Two sets of headers side by side.** Play the same timeline with a second set of headers and see, request by request, what the change fixes and what it costs the origin.
 - **A timeline you control.** Requests by named visitors as a normal load, a reload or a hard reload, each with request headers of its own. The page can change on the origin, the origin can fail, stop answering and recover, and the CDN can be purged.
 - **A reason for every step.** Each step has a sentence of explanation and a link to the section of RFC 9111, 9110, 5861, 8246 or 9213 that decided it.
-- **Warnings about common mistakes.** 22 checks, among them personal pages that a shared cache may keep, `Set-Cookie` on cacheable responses, `no-cache` mistaken for `no-store`, HTML kept in browsers for hours, and `Vary` on headers that split the cache too much. The [engine reference](docs/engine.html) lists them all.
-- **Nine examples.** Hashed assets, HTML pages, an API with stale serving, logged-in pages done right and wrong, `CDN-Cache-Control`, `Vary`, and a response with no caching headers.
+- **Warnings about common mistakes.** 25 checks, among them personal pages that a shared cache may keep, `Set-Cookie` on cacheable responses, `no-cache` mistaken for `no-store`, HTML kept in browsers for hours, and `Vary` on headers that split the cache too much. The [engine reference](docs/engine.html) lists them all.
+- **Fourteen examples.** Hashed assets, HTML pages, an API with stale serving, logged-in pages done right and wrong, `CDN-Cache-Control`, `Vary`, a response with no caching headers, three releases of a page with its script, two CDN locations, and a shield.
+- **Copy as Markdown.** One button puts the headers, the warnings and the timeline in a form you can paste into a ticket or a pull request.
+- **A command line.** `check` looks at a file of headers and sets an exit code for a build. `run` plays a scenario file.
 - **Share links.** The whole set-up is kept in the address after `#`. The app offers to remove cookies and tokens before it copies the link.
 - **Vendor notes.** A list of places where Cloudflare, Fastly and Amazon CloudFront say they differ from the standard, each linked to the vendor's documentation.
 - **An engine you can use in code.** The rules are a TypeScript module with no dependencies and no page code.
@@ -55,10 +60,12 @@ npm run dev
 | `npm run build` | Checks the types, then writes the app and the docs pages to `dist/` |
 | `npm run preview` | Serves `dist/` as the published site would look |
 | `npm run example` | Runs the worked example below |
+| `node bin/cachewalk.ts check examples/headers.txt` | Checks a file of response headers. See [Command line](#command-line) |
+| `node bin/cachewalk.ts run examples/scenario.json` | Plays a scenario file and prints the result as Markdown |
 
 ## Configuration
 
-There is nothing to configure: no environment variables, keys or settings files. The choices you make in the page (the four tick boxes and the timeline) are part of the scenario and travel with a share link.
+There is nothing to configure: no environment variables, keys or settings files. The choices you make in the page (the tick boxes, the file, the headers to compare with and the timeline) are part of the scenario and travel with a share link.
 
 ## Timeline events
 
@@ -66,20 +73,20 @@ Each step in the timeline is a request or something that happens to the origin o
 
 | In the page | `kind` in code | What it does |
 | --- | --- | --- |
-| A visitor's request | `request` | Takes a `visitor`, request `headers`, and a `load`: `normal`, `reload` or `hard` |
-| The page changes on the origin | `change` | The origin serves the next version, with a new `ETag` and `Last-Modified` if you gave it those headers |
+| A visitor's request | `request` | Takes a `visitor`, request `headers`, a `load` (`normal`, `reload` or `hard`) and, if you want, the CDN `location` it reaches |
+| The page changes on the origin | `change` | The origin serves the next version, with a new `ETag` and `Last-Modified` if you gave it those headers. With a file, this is a release of the page and the file together |
 | The origin starts returning 503 | `fail` | Every request that reaches the origin gets a 503, until `recover` |
 | The origin stops answering | `down` | Nothing answers at the origin, until `recover`. The CDN reports this as 504 |
 | The origin works again | `recover` | Ends `fail` or `down` |
-| The CDN cache is purged | `purge` | Empties the CDN cache. Browsers keep their copies |
+| The CDN cache is purged | `purge` | Empties every CDN cache: all locations and the shield. Browsers keep their copies |
 
-Each visitor has a separate browser cache. All visitors share the CDN cache.
+Each visitor has a separate browser cache. Visitors share the CDN cache of the location they reach, and requests that name no location share one.
 
 ## Use the engine in code
 
 The engine in [`src/engine`](src/engine) is plain TypeScript with no dependencies and no page code. It is not published to npm, so copy the folder or import it from a clone. The Node.js versions above run it directly, without a build step.
 
-`simulate(scenario)` returns one result per event, with what each cache did, the reason and the rule. `lint(scenario)` returns warnings about the headers. The [engine reference](docs/engine.html) describes every field, every warning and the share link format.
+`simulate(scenario)` returns one result per event, with what each cache did, the reason and the rule. `lint(scenario)` returns warnings about the headers. `compare(scenario, otherHeaders)` plays the timeline with two sets of headers, `report(scenario)` returns the result as Markdown, and `readScenario(value)` checks a scenario read from a JSON file. The [engine reference](docs/engine.html) describes every field, every warning and the share link format.
 
 ### Worked example
 
@@ -178,6 +185,29 @@ Three things to notice:
 - During the outage Asha got the old page through `stale-if-error`. Chen had no copy, so Chen got an error.
 - The CDN could not help during the outage, because the purge had emptied it.
 
+## Command line
+
+The command line runs the same engine on a file. It is not published as a package, so run it from a clone. It makes no network requests and writes no files.
+
+```sh
+node bin/cachewalk.ts check examples/headers.txt
+```
+
+```text
+Warning: HTML stays in browsers for 1 d
+  You cannot clear a visitor's browser cache, so they keep the old page, and the old asset links in it, until this runs out. Use no-cache or a short max-age for HTML, with a longer lifetime on the CDN if you can purge it. (RFC 9111 §5.2.2.1)
+
+0 problems, 1 warnings, 0 notes.
+```
+
+- `check <file>` looks for common mistakes in a file of response headers, for example one saved with `curl -sI`. `--personal` says the page is different for each visitor, and `--no-cdn` that there is no CDN.
+- `run <file>` plays a scenario file, which is JSON with the fields of a scenario, and prints the Markdown report. [`examples/scenario.json`](examples/scenario.json) is a page with a script that keeps its name, two CDN locations and a release.
+- A `-` in place of the file reads standard input.
+- `--fail-on danger|warning|info|never` sets the lowest level that fails the command, and `--format json` prints data instead of text.
+- The exit code is 0 when nothing at or above the level was found, 1 when something was, and 2 when the command or its input could not be read.
+
+The [command line page](docs/cli.html) has every option and the JSON output.
+
 ## What is modelled
 
 | Topic | Standard |
@@ -198,6 +228,9 @@ Where the standard leaves a choice, this is what cachewalk does:
 - **A cache that cannot reach the origin** returns an error unless `stale-if-error` applies or you tick the box. The standard allows a stale copy here but does not require it.
 - **`no-cache="field"` and `private="field"`** are treated like the plain form, which the RFC notes is common.
 
+- **A plain reload loads the file of a page normally**, as Chrome does, and only a hard reload skips the browser cache for it. Other browsers may check the file on a reload.
+- **Every layer of the CDN follows the same rules.** Locations and the shield are shared caches that read `CDN-Cache-Control`, and a copy passed down carries its `Age`.
+
 The origin is made up from your headers. `Date` moves with the clock, `Expires` keeps its distance from `Date`, and each change to the page gives it a new `ETag` and `Last-Modified`.
 
 ## What is simulated, not real
@@ -207,13 +240,18 @@ cachewalk never sends a request. Everything in the result comes from a model:
 - **The origin** is made up from the headers you paste. It has no content, only a version number that goes up when you add a "page changes" event.
 - **The browser cache and the CDN cache** are the same model of the standard with different settings. They are not a real browser or a real CDN, and no vendor's behaviour is built in.
 - **Visitors** are names. Each name gets a browser cache of its own.
+- **CDN locations** are names too. Each name gets a CDN cache of its own. There is no map and no routing: a request reaches the location you type.
+- **The file a page loads** has no content either. It has the version of the release it came from, and the result says whether that fits the page the visitor got.
 - **The vendor notes** are a fixed list, read from each vendor's documentation on 26 December 2026. They do not change the result.
 
 ## Limits
 
 - This shows what the standards say. Real browsers and CDNs differ in places. The page lists some differences for Cloudflare, Fastly and CloudFront, each linked to the vendor's documentation, but does not simulate them.
-- One URL and `GET` requests only. There is no invalidation after `POST`, no range requests and no `must-understand`.
-- One CDN cache. Real CDNs have many locations and tiers, each with its own copy.
+- One page, at most one file that it loads, and `GET` requests only. There is no invalidation after `POST`, no range requests and no `must-understand`.
+- The file is always loaded together with the page. Files fetched later, such as a part of an app that loads on a click, are not modelled, and they are a common way for an old page to meet a missing file.
+- A purge empties every CDN location and the shield at once. Real purges take time to reach every location.
+- A 404 for a removed file is not kept by any cache, because the simulated origin sends it without a lifetime.
+- The comparison is for the headers of the page. The file's headers are the same on both sides.
 - The network takes no time, so requests never overlap, and caches never run out of space.
 - Browsers also have a back/forward cache, a memory cache and service workers. None of them are modelled.
 - Many browsers keep only one copy per URL in their cache. This keeps one per `Vary` value, as the standard allows.
@@ -222,14 +260,35 @@ cachewalk never sends a request. Everything in the result comes from a model:
 
 **Copy link** puts the whole set-up in the part of the URL after `#`, which browsers do not send to the server. Anyone who has the link can read it. If your headers seem to contain cookies, tokens or keys, cachewalk asks first and offers to remove them. The check goes by header names and common token shapes, so look over what you pasted as well.
 
+**Copy as Markdown** puts the same content in text form on the clipboard, so the same care applies before you paste it somewhere public. It asks in the same way when it finds private values.
+
+## Decisions made for the owner to confirm
+
+These were product choices made while building the newer features. Each is the cautious option and is easy to change.
+
+| Decision | Chosen | Where to change it |
+| --- | --- | --- |
+| How people get the command line | It runs from a clone with `node bin/cachewalk.ts`. It is not published to npm, and `package.json` stays `private` with no `bin` entry | `package.json`, and a publishing step |
+| Default level that fails `check` and `run` | `danger`. Warnings and notes are printed but do not fail a build unless `--fail-on` asks for it | `src/cli/main.ts` |
+| What else fails `run` | A visitor in the timeline getting another visitor's data. A file that does not fit the page is reported but does not fail the run | `src/cli/main.ts` |
+| Default clock for scenario files without `start` | 5 January 2026, 09:00 UTC, so that the same file always gives the same output | `DEFAULT_START` in `src/engine/scenario.ts` |
+| Unknown fields in a scenario file | Refused with an error that names the field, so that a typing mistake is not silently ignored | `src/engine/scenario.ts` |
+| What a purge reaches | Every CDN location and the shield, at once | `src/engine/simulate.ts` |
+| How the file of a page is loaded on a plain reload | Normally, as Chrome does. Only a hard reload skips the browser cache for it | `src/engine/simulate.ts` |
+| Whether the file can be personal | No. It is the same for every visitor, also when the page is marked as different per visitor | `src/engine/simulate.ts` |
+| Share links | Scenarios without the newer features keep the first link format, so links made before still open and look the same. The newer features use a second format | `src/web/share.ts` |
+| Copy as Markdown when the browser blocks the clipboard | The text is shown in a box to copy by hand | `src/web/main.ts` |
+| Names shown for the file | `app.js`, and `app.v1.js`, `app.v2.js` for a new name per release. They cannot be edited | `assetName` in `src/engine/simulate.ts` |
+
 ## Project layout
 
 | Path | What is in it |
 | --- | --- |
-| `src/engine/` | The caching rules: header parsing, storing and freshness, the cache, the timeline player, the warnings. No page code and no dependencies |
+| `src/engine/` | The caching rules: header parsing, storing and freshness, the cache, the timeline player, the warnings, the comparison, the Markdown report and the scenario file reader. No page code and no dependencies |
+| `src/cli/`, `bin/` | The command line: the logic, and the small file that starts it |
 | `src/web/` | The page: editor and result view, examples, share links, vendor notes, styles |
 | `index.html` | The page shell |
-| `examples/` | The worked example, which a test runs |
+| `examples/` | The worked example, a headers file and a scenario file, all run by tests |
 | `test/` | The tests |
 | `docs/` | The docs pages, as plain HTML and CSS with no build step, and the screenshot |
 | `public/` | The icon |
@@ -237,18 +296,22 @@ cachewalk never sends a request. Everything in the result comes from a model:
 
 ## Tests
 
-`npm test` runs 88 tests in 8 files.
+`npm test` runs 171 tests in 12 files.
 
 | File | Tests | What it covers |
 | --- | --- | --- |
 | `test/parsing.test.ts` | 12 | Reading pasted headers, `Cache-Control`, `CDN-Cache-Control`, dates, entity tags, durations |
 | `test/policy.test.ts` | 15 | Freshness lifetime, what may be stored, the age calculation |
 | `test/timeline.test.ts` | 34 | Whole timelines: each directive, `Vary`, checking copies, stale serving, failures, who sees what |
+| `test/layers.test.ts` | 14 | CDN locations and the shield: separate copies, age passed down, purges, failures |
+| `test/asset.test.ts` | 20 | A page with its file across releases: fixed and new names, removed files, reloads, and the checks for the file |
+| `test/compare.test.ts` | 12 | Two sets of headers on one timeline, the totals, and the Markdown report, including text that tries to break it |
+| `test/cli.test.ts` | 20 | The command line: output, exit codes, options, refused input, scenario files, and the real program started by Node |
 | `test/lint.test.ts` | 9 | The warnings |
-| `test/web.test.ts` | 10 | Share links, removal of private values, the examples in the page |
+| `test/web.test.ts` | 21 | Share links in both formats, refused links, removal of private values, the examples in the page |
 | `test/crosscheck.test.ts` | 1 | A comparison with another library, described below |
-| `test/readme.test.ts` | 1 | Runs the worked example and checks that this README shows its code and output |
-| `test/docs.test.ts` | 6 | Checks the docs pages against the code: every warning, field and event is listed, the share link example opens, and links exist |
+| `test/readme.test.ts` | 4 | Runs the worked example and the command line, and checks that this README shows their real output and the right counts |
+| `test/docs.test.ts` | 9 | Checks the docs pages against the code: every warning, field, event and option is listed, the examples open and run, and links exist |
 
 Tests of the caching rules name the RFC section they cover. The rest cover the page examples, share links, removal of private values and input parsing, where no RFC section applies, and a few combined timelines and header warnings.
 

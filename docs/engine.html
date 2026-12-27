@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>cachewalk engine reference</title>
-    <meta name="description" content="The data format of a cachewalk scenario, the results of simulate and lint, every warning, and the share link format." />
+    <meta name="description" content="The data format of a cachewalk scenario, the results of simulate, lint and compare, every warning, scenario files and the share link format." />
     <meta name="referrer" content="no-referrer" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'" />
     <link rel="icon" href="../icon.svg" type="image/svg+xml" />
@@ -16,13 +16,14 @@
       <nav aria-label="Documentation">
         <a href="./index.html">Overview</a>
         <a href="./engine.html" aria-current="page">Engine reference</a>
+        <a href="./cli.html">Command line</a>
         <a href="../">Open the app</a>
         <a href="https://github.com/ragnar-lothbrok/cachewalk">Source</a>
       </nav>
     </header>
     <main>
       <h1>Engine reference</h1>
-      <p class="lead">The engine is the part of cachewalk that knows the caching rules. It has two main functions: <code>simulate</code> plays a timeline, and <code>lint</code> checks the headers. This page describes what goes in and what comes out.</p>
+      <p class="lead">The engine is the part of cachewalk that knows the caching rules. It has two main functions: <code>simulate</code> plays a timeline, and <code>lint</code> checks the headers. Around them are <code>compare</code> for two sets of headers, <code>report</code> for a Markdown summary and <code>readScenario</code> for scenario files. This page describes what goes in and what comes out.</p>
       <p>The engine is the folder <code>src/engine</code>. It has no dependencies and is not published as a package, so import it from a clone or copy the folder. The supported Node.js versions run the TypeScript files directly, and so does any bundler that understands TypeScript.</p>
 <pre><code>import { lint, simulate, type Scenario } from "./src/engine/index.ts";
 
@@ -56,9 +57,26 @@ const warnings = lint(scenario);</code></pre>
             <tr><td><code>staleWhenDisconnected</code></td><td>boolean</td><td>A cache may serve a stale copy when nothing answers, even without <code>stale-if-error</code>.</td></tr>
             <tr><td><code>start</code></td><td>number</td><td>The clock at time 0, in seconds since 1970. It is only used when the headers have no <code>Date</code>. With a <code>Date</code>, time 0 is that date plus any <code>Age</code>.</td></tr>
             <tr><td><code>events</code></td><td>array</td><td>The timeline. Events are played in order of <code>at</code>, and events at the same time keep the order of the array.</td></tr>
+            <tr><td><code>shield</code></td><td>boolean, optional</td><td>The CDN has a second layer between its locations and the origin. Every location asks the shield, and only the shield asks the origin. It does nothing without <code>cdn</code>.</td></tr>
+            <tr><td><code>asset</code></td><td>object, optional</td><td>A file that the page loads, such as a script. See <a href="#asset">the file</a> below.</td></tr>
+            <tr><td><code>compareWith</code></td><td>string, optional</td><td>A second set of response headers for the page. <code>simulate</code> ignores it. <code>compare</code> and <code>report</code> play the same timeline with it.</td></tr>
           </tbody>
         </table>
       </div>
+
+      <h3 id="asset">The file the page loads</h3>
+      <p>With <code>asset</code>, every request for the page is followed by a request for one file, by the same visitor at the same moment. Every <code>change</code> event is then a release: the page and the file both move to the next version.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>response</code></td><td>string</td><td>The response headers of the file, in the same form as the headers of the page.</td></tr>
+            <tr><td><code>naming</code></td><td><code>fixed</code> or <code>hashed</code></td><td>With <code>fixed</code> the file has the same address on every release, shown as <code>app.js</code>. With <code>hashed</code> every release has an address of its own, shown as <code>app.v1.js</code>, <code>app.v2.js</code> and so on, and a page asks for the file of its own version.</td></tr>
+            <tr><td><code>keepOld</code></td><td>boolean</td><td>With <code>hashed</code>: whether the files of earlier releases can still be fetched. When it is false, the origin answers 404 for them.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The file is the same for every visitor, also in a <code>personal</code> scenario. It is loaded normally on a plain reload, as Chrome does, and a hard reload skips the browser cache for it as well. It is not requested when the page itself did not arrive.</p>
 
       <h3 id="events">Events</h3>
       <p>Every event has <code>at</code>, the time in seconds from the start, and a <code>kind</code>.</p>
@@ -66,12 +84,12 @@ const warnings = lint(scenario);</code></pre>
         <table>
           <thead><tr><th><code>kind</code></th><th>Other fields</th><th>What it does</th></tr></thead>
           <tbody>
-            <tr><td><code>request</code></td><td><code>visitor</code>, <code>load</code>, <code>headers</code></td><td>A visitor asks for the page. <code>visitor</code> is a name, and each name has a browser cache of its own. <code>headers</code> holds request headers, one per line, or an empty string.</td></tr>
+            <tr><td><code>request</code></td><td><code>visitor</code>, <code>load</code>, <code>headers</code>, <code>location</code></td><td>A visitor asks for the page. <code>visitor</code> is a name, and each name has a browser cache of its own. <code>headers</code> holds request headers, one per line, or an empty string. <code>location</code> is optional: the name of the CDN location that this request reaches. Each name has a CDN cache of its own, and requests without one share a cache.</td></tr>
             <tr><td><code>change</code></td><td></td><td>The origin serves the next version of the page from now on. If the headers have an <code>ETag</code> or <code>Last-Modified</code>, it changes too.</td></tr>
             <tr><td><code>fail</code></td><td></td><td>Every request that reaches the origin gets a 503, until <code>recover</code>.</td></tr>
             <tr><td><code>down</code></td><td></td><td>Nothing answers at the origin, until <code>recover</code>. The CDN reports this to browsers as 504.</td></tr>
             <tr><td><code>recover</code></td><td></td><td>Ends <code>fail</code> or <code>down</code>.</td></tr>
-            <tr><td><code>purge</code></td><td></td><td>Empties the CDN cache. Browser caches keep their copies.</td></tr>
+            <tr><td><code>purge</code></td><td></td><td>Empties every CDN cache: all locations and the shield, for the page and the file. Browser caches keep their copies.</td></tr>
           </tbody>
         </table>
       </div>
@@ -103,6 +121,19 @@ const warnings = lint(scenario);</code></pre>
             <tr><td><code>seen.age</code></td><td>The <code>Age</code> of the response they got, in seconds.</td></tr>
             <tr><td><code>seen.madeFor</code></td><td>In a <code>personal</code> scenario, the visitor the page was made for.</td></tr>
             <tr><td><code>alerts</code></td><td>Filled when a visitor got a page, or a <code>Set-Cookie</code> header, that was produced for someone else. Each has <code>severity</code>, <code>text</code> and <code>rule</code>.</td></tr>
+            <tr><td><code>location</code></td><td>The CDN location, when the event names one and there is a CDN.</td></tr>
+            <tr><td><code>asset</code></td><td>What happened to the file, when the scenario has one and the page arrived. See the next table.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Field of <code>asset</code></th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>name</code></td><td>The file that was asked for, such as <code>app.js</code> or <code>app.v2.js</code>.</td></tr>
+            <tr><td><code>steps</code>, <code>origin</code></td><td>The same as for the page, for the request for the file.</td></tr>
+            <tr><td><code>seen</code></td><td><code>status</code>, <code>version</code> and <code>age</code> of the file the visitor got.</td></tr>
+            <tr><td><code>fits</code></td><td><code>match</code> when the file is from the same release as the page the visitor got, <code>mismatch</code> when it is from another release, and <code>missing</code> when it could not be loaded.</td></tr>
           </tbody>
         </table>
       </div>
@@ -112,7 +143,8 @@ const warnings = lint(scenario);</code></pre>
         <table>
           <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
           <tbody>
-            <tr><td><code>cache</code></td><td><code>browser</code> or <code>cdn</code>.</td></tr>
+            <tr><td><code>cache</code></td><td><code>browser</code>, <code>cdn</code> or <code>shield</code>.</td></tr>
+            <tr><td><code>location</code></td><td>For a <code>cdn</code> step: the location, when the event names one.</td></tr>
             <tr><td><code>outcome</code></td><td>One of the six values in the next table.</td></tr>
             <tr><td><code>background</code></td><td>True for work done after the visitor had their answer, as with <code>stale-while-revalidate</code>.</td></tr>
             <tr><td><code>text</code></td><td>The reason, as a sentence.</td></tr>
@@ -132,7 +164,7 @@ const warnings = lint(scenario);</code></pre>
             <tr><td><code>revalidated</code></td><td>Asked whether the stored copy is still good, got a 304, and used the copy.</td></tr>
             <tr><td><code>miss</code></td><td>Fetched a full response and kept it.</td></tr>
             <tr><td><code>bypass</code></td><td>Passed the request on and did not keep the response.</td></tr>
-            <tr><td><code>error</code></td><td>Could not get a response and had no copy it was allowed to use.</td></tr>
+            <tr><td><code>error</code></td><td>Could not get a response and had no copy it was allowed to use. Also when the origin answered 404 for a file that was removed.</td></tr>
           </tbody>
         </table>
       </div>
@@ -169,6 +201,55 @@ const warnings = lint(scenario);</code></pre>
         </table>
       </div>
 
+      <h3 id="file-warnings">Warnings from <code>lintAsset</code></h3>
+      <p><code>lintAsset(scenario)</code> returns the warnings for the file the page loads, and an empty list when there is none. It runs the checks above on the headers of the file, apart from those for personal pages, and adds three that depend on how the file is named:</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th><code>id</code></th><th>Severity</th><th>Raised when</th></tr></thead>
+          <tbody>
+            <tr id="warn-asset-fixed-long"><td><code>asset-fixed-long</code></td><td>warning</td><td>The file keeps its name and stays fresh in browsers for an hour or more, so a new page can be shown with the old file.</td></tr>
+            <tr id="warn-asset-old-removed"><td><code>asset-old-removed</code></td><td>warning</td><td>Every release has a new file name and old files are removed, so an old page can ask for a file that is gone.</td></tr>
+            <tr id="warn-asset-hashed-short"><td><code>asset-hashed-short</code></td><td>info</td><td>Every release has a new file name, but the file is kept for less than a day or not at all.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="compare">Two sets of headers with <code>compare</code></h2>
+      <p><code>compare(scenario, other)</code> plays the timeline twice: once with <code>scenario.response</code> and once with <code>other</code> as the headers of the page. Without a second argument it uses <code>scenario.compareWith</code>. It returns:</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>a</code>, <code>b</code></td><td>The full results of <code>simulate</code> for the first and the second set of headers.</td></tr>
+            <tr><td><code>rows</code></td><td>One entry per request: <code>index</code>, <code>at</code>, <code>visitor</code>, the two sides <code>a</code> and <code>b</code>, and <code>differs</code>.</td></tr>
+            <tr><td><code>totals</code></td><td>The counts for <code>a</code> and for <code>b</code>, as <code>totals</code> returns them.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>A side says how one request went: <code>answeredBy</code> (<code>browser</code>, <code>cdn</code>, <code>shield</code> or <code>origin</code>), <code>status</code>, <code>version</code>, <code>outdated</code>, <code>leak</code> (the visitor got another visitor's data), <code>file</code> (the <code>fits</code> value, when there is a file) and <code>text</code>, the same in words. <code>differs</code> is true when the two texts are not equal.</p>
+      <p><code>totals(results)</code> counts over one timeline: <code>requests</code>, <code>waited</code> (page requests where the visitor waited for the origin), <code>outdated</code>, <code>leaks</code>, <code>broken</code> (the file was missing or from another release) and <code>originRequests</code> (every request that reached the origin, for the page and the file, in the background too).</p>
+
+      <h2 id="report">A summary with <code>report</code></h2>
+      <p><code>report(scenario)</code> returns the whole result as Markdown text: the headers, the settings, the warnings, one table row per step of the timeline with the reason at each cache, and the comparison when <code>compareWith</code> is set. Names and header values from the scenario are escaped, so they cannot break the table. The text repeats the pasted headers, so check it for private values before you post it. The app asks first when it finds any.</p>
+
+      <h2 id="files">Scenario files with <code>readScenario</code></h2>
+      <p><code>readScenario(value)</code> checks a scenario that came from outside, such as a parsed JSON file, and returns it with the missing fields filled in. It throws an error that names the field when something is wrong, and it refuses fields it does not know. The <a href="./cli.html">command line</a> uses it for <code>run</code>.</p>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Left out</th><th>Value used</th></tr></thead>
+          <tbody>
+            <tr><td><code>response</code></td><td>Nothing: this field is required.</td></tr>
+            <tr><td><code>personal</code>, <code>cdnObeysRequests</code>, <code>staleWhenDisconnected</code>, <code>shield</code></td><td>false</td></tr>
+            <tr><td><code>cdn</code></td><td>true</td></tr>
+            <tr><td><code>start</code></td><td>1767603600, which is 5 January 2026 at 09:00 UTC, so that results repeat.</td></tr>
+            <tr><td><code>events</code></td><td>An empty list.</td></tr>
+            <tr><td>In a request: <code>visitor</code>, <code>load</code>, <code>headers</code></td><td>"Visitor", <code>normal</code> and no headers.</td></tr>
+            <tr><td>In <code>asset</code>: <code>naming</code>, <code>keepOld</code></td><td><code>fixed</code> and true.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>A file can hold at most 100 events, and each piece of text at most 50,000 characters. Visitor and location names are cut to 40 characters.</p>
+
       <h2 id="share">Share links</h2>
       <p>The app stores a scenario in the part of the address after <code>#</code>, which browsers do not send to the server. The format is <code>#s=</code> followed by base64url text, without padding, of a JSON array in UTF-8:</p>
 <pre><code>[1, response, flags, start, events]</code></pre>
@@ -179,7 +260,17 @@ const warnings = lint(scenario);</code></pre>
       </ul>
       <p>This fragment holds one response header and two requests by Asha, the second a reload after 90 seconds:</p>
 <pre><code id="share-example">#s=WzEsIkNhY2hlLUNvbnRyb2w6IG1heC1hZ2U9NjAiLCIwMTAwIiwxNzY3NjAzNjAwLFtbMCwiQXNoYSIsIm5vcm1hbCIsIiJdLFs5MCwiQXNoYSIsInJlbG9hZCIsIiJdXV0</code></pre>
-      <p>The app refuses a link that is longer than 50,000 characters, has more than 100 events, or does not have this shape. Visitor names are cut to 40 characters.</p>
+      <p>A scenario that uses a CDN location, the shield, a file or headers to compare with gets the second version of the format. Links to other scenarios stay in the first, so older links keep working.</p>
+<pre><code>[2, response, flags, start, events, asset, compareWith]</code></pre>
+      <ul>
+        <li><code>flags</code> has a fifth character, for <code>shield</code>.</li>
+        <li>A request that names a location is <code>[at, visitor, load, headers, location]</code>.</li>
+        <li><code>asset</code> is <code>[response, hashed, keepOld]</code> with <code>0</code> or <code>1</code> for the last two, or <code>0</code> when there is no file.</li>
+        <li><code>compareWith</code> is the text of the other headers, or <code>0</code> when there are none.</li>
+      </ul>
+      <p>This fragment holds a page that is checked on every visit, a script named <code>app.js</code> that is kept for a day, a shield, a release after one minute, and two visits by Asha through Mumbai:</p>
+<pre><code id="share-example-2">#s=WzIsIkNhY2hlLUNvbnRyb2w6IG5vLWNhY2hlIiwiMDEwMDEiLDE3Njc2MDM2MDAsW1swLCJBc2hhIiwibm9ybWFsIiwiIiwiTXVtYmFpIl0sWzYwLCJjaGFuZ2UiXSxbMTIwLCJBc2hhIiwibm9ybWFsIiwiIiwiTXVtYmFpIl1dLFsiQ2FjaGUtQ29udHJvbDogbWF4LWFnZT04NjQwMCIsMCwxXSwiQ2FjaGUtQ29udHJvbDogbWF4LWFnZT02MCJd</code></pre>
+      <p>The app refuses a link that is longer than 50,000 characters, has more than 100 events, or does not have one of these shapes. Visitor and location names are cut to 40 characters.</p>
 
       <h2 id="other">Other exports</h2>
       <p>The engine also exports the pieces that <code>simulate</code> and <code>lint</code> are built from. They are useful in tests and small tools, but may change between versions.</p>
@@ -194,6 +285,9 @@ const warnings = lint(scenario);</code></pre>
             <tr><td><code>mayStore</code></td><td>Whether a private or a shared cache may store a response, with the reason.</td></tr>
             <tr><td><code>currentAge</code></td><td>The age calculation of RFC 9111 section 4.2.3.</td></tr>
             <tr><td><code>parseDuration</code>, <code>formatDuration</code></td><td>Turn text such as <code>1h 30m</code> into seconds, and back.</td></tr>
+            <tr><td><code>totals</code>, <code>sideOf</code></td><td>The counts over a timeline, and one request in the short form that <code>compare</code> uses.</td></tr>
+            <tr><td><code>assetName</code></td><td>The name shown for the file of a given release.</td></tr>
+            <tr><td><code>clockStart</code></td><td>The clock at time 0 of a scenario, in seconds since 1970.</td></tr>
             <tr><td><code>RULES</code></td><td>Every section of the standards that the engine cites, each with a label, a title and a link.</td></tr>
           </tbody>
         </table>

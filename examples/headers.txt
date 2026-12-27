@@ -1,0 +1,4 @@
+HTTP/2 200
+Content-Type: text/html; charset=utf-8
+Cache-Control: max-age=86400
+ETag: "home-7f3a"

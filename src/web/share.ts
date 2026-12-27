@@ -1,15 +1,27 @@
-import { type LoadMode, type Scenario, type TimelineEvent, parseMessage } from "../engine/index.ts";
+import { type Asset, type LoadMode, type Scenario, type TimelineEvent, MAX_EVENTS, parseMessage } from "../engine/index.ts";
 
+export { MAX_EVENTS };
 const LIMIT = 50_000;
-export const MAX_EVENTS = 100;
 const LOADS = ["normal", "reload", "hard"];
 const KINDS = ["change", "fail", "down", "recover", "purge"];
 
-/** Scenario to URL fragment. Fragments are not sent to the server. */
+/**
+ * Scenario to URL fragment. Fragments are not sent to the server.
+ * Format 1 holds the basic fields. Format 2 adds CDN locations, the shield, the file and the
+ * headers to compare with, and is only used when a scenario has one of them, so older links
+ * and links to simple scenarios stay the same.
+ */
 export function encode(s: Scenario): string {
-  const flags = [s.personal, s.cdn, s.cdnObeysRequests, s.staleWhenDisconnected].map(Number).join("");
-  const events = s.events.map((e) => (e.kind === "request" ? [e.at, e.visitor, e.load, e.headers] : [e.at, e.kind]));
-  const bytes = new TextEncoder().encode(JSON.stringify([1, s.response, flags, s.start, events]));
+  const located = s.events.some((e) => e.kind === "request" && e.location);
+  const extended = Boolean(s.shield || s.asset || s.compareWith !== undefined || located);
+  const flags = [s.personal, s.cdn, s.cdnObeysRequests, s.staleWhenDisconnected, ...(extended ? [Boolean(s.shield)] : [])].map(Number).join("");
+  const events = s.events.map((e) =>
+    e.kind !== "request" ? [e.at, e.kind] : e.location ? [e.at, e.visitor, e.load, e.headers, e.location] : [e.at, e.visitor, e.load, e.headers]);
+  const data: unknown[] = [extended ? 2 : 1, s.response, flags, s.start, events];
+  if (extended) {
+    data.push(s.asset ? [s.asset.response, s.asset.naming === "hashed" ? 1 : 0, s.asset.keepOld ? 1 : 0] : 0, s.compareWith ?? 0);
+  }
+  const bytes = new TextEncoder().encode(JSON.stringify(data));
   let binary = "";
   for (const b of bytes) binary += String.fromCharCode(b);
   return "s=" + btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -22,23 +34,43 @@ export function decode(fragment: string): Scenario | undefined {
   try {
     const binary = atob(m[1].replace(/-/g, "+").replace(/_/g, "/"));
     const json = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
-    const [version, response, flags, start, events] = JSON.parse(json);
-    if (version !== 1 || typeof response !== "string" || !/^[01]{4}$/.test(flags) || !isTime(start, 1e11)) return undefined;
+    const data: unknown = JSON.parse(json);
+    if (!Array.isArray(data)) return undefined;
+    const [version, response, flags, start, events, asset, compareWith] = data;
+    if ((version !== 1 && version !== 2) || data.length !== (version === 1 ? 5 : 7)) return undefined;
+    if (typeof response !== "string" || typeof flags !== "string" || !isTime(start, 1e11)) return undefined;
+    if (!(version === 1 ? /^[01]{4}$/ : /^[01]{5}$/).test(flags)) return undefined;
     if (!Array.isArray(events) || events.length > MAX_EVENTS) return undefined;
-    const [personal, cdn, cdnObeysRequests, staleWhenDisconnected] = [...flags].map((f) => f === "1");
-    return { response, personal, cdn, cdnObeysRequests, staleWhenDisconnected, start, events: events.map(readEvent) };
+    const [personal, cdn, cdnObeysRequests, staleWhenDisconnected, shield] = [...flags].map((f) => f === "1");
+    const scenario: Scenario = { response, personal, cdn, cdnObeysRequests, staleWhenDisconnected, start, events: events.map((e) => readEvent(e, version === 2)) };
+    if (shield) scenario.shield = true;
+    if (version === 2 && asset !== 0) scenario.asset = readAsset(asset);
+    if (version === 2 && compareWith !== 0) {
+      if (typeof compareWith !== "string") return undefined;
+      scenario.compareWith = compareWith;
+    }
+    return scenario;
   } catch {
     return undefined;
   }
 }
 
 const isTime = (n: unknown, max: number): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= max;
+const isBit = (n: unknown): n is 0 | 1 => n === 0 || n === 1;
 
-function readEvent(e: unknown): TimelineEvent {
+function readAsset(a: unknown): Asset {
+  if (!Array.isArray(a) || a.length !== 3 || typeof a[0] !== "string" || !isBit(a[1]) || !isBit(a[2])) throw new Error("bad asset");
+  return { response: a[0], naming: a[1] ? "hashed" : "fixed", keepOld: a[2] === 1 };
+}
+
+function readEvent(e: unknown, located: boolean): TimelineEvent {
   if (!Array.isArray(e) || !isTime(e[0], 1e10)) throw new Error("bad event");
   if (e.length === 2 && KINDS.includes(e[1])) return { at: e[0], kind: e[1] };
-  if (e.length === 4 && typeof e[1] === "string" && LOADS.includes(e[2]) && typeof e[3] === "string") {
-    return { at: e[0], kind: "request", visitor: e[1].slice(0, 40), load: e[2] as LoadMode, headers: e[3] };
+  const withPlace = located && e.length === 5 && typeof e[4] === "string" && e[4].trim() !== "";
+  if ((e.length === 4 || withPlace) && typeof e[1] === "string" && LOADS.includes(e[2]) && typeof e[3] === "string") {
+    const event: TimelineEvent = { at: e[0], kind: "request", visitor: e[1].slice(0, 40), load: e[2] as LoadMode, headers: e[3] };
+    if (withPlace) event.location = e[4].trim().slice(0, 40);
+    return event;
   }
   throw new Error("bad event");
 }
@@ -48,7 +80,7 @@ const SECRET_VALUE = /\beyJ[\w-]{8,}\.[\w-]+\.[\w-]*|\b(bearer|basic)\s+\S{6,}|\
 
 const isSecret = (name: string, value: string) => value !== "" && (SECRET_NAME.test(name) || SECRET_VALUE.test(value));
 
-const texts = (s: Scenario) => [s.response, ...s.events.flatMap((e) => (e.kind === "request" ? [e.headers] : []))];
+const texts = (s: Scenario) => [s.response, s.asset?.response ?? "", s.compareWith ?? "", ...s.events.flatMap((e) => (e.kind === "request" ? [e.headers] : []))];
 
 /** Names of pasted headers that look private. */
 export function findSecrets(s: Scenario): string[] {
@@ -73,9 +105,12 @@ export function redact(s: Scenario): Scenario {
       if (!seen.has(value)) seen.set(value, `removed-${seen.size + 1}`);
       return `${name}: ${seen.get(value)}`;
     }).join("\n");
-  return {
+  const out: Scenario = {
     ...s,
     response: clean(s.response),
     events: s.events.map((e) => (e.kind === "request" ? { ...e, headers: clean(e.headers) } : e)),
   };
+  if (s.asset) out.asset = { ...s.asset, response: clean(s.asset.response) };
+  if (s.compareWith !== undefined) out.compareWith = clean(s.compareWith);
+  return out;
 }

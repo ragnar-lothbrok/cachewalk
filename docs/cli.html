@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>cachewalk on the command line</title>
+    <meta name="description" content="Check a file of response headers or play a scenario file from a terminal or a build, with exit codes." />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'" />
+    <link rel="icon" href="../icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="./index.html">cachewalk docs</a>
+      <nav aria-label="Documentation">
+        <a href="./index.html">Overview</a>
+        <a href="./engine.html">Engine reference</a>
+        <a href="./cli.html" aria-current="page">Command line</a>
+        <a href="../">Open the app</a>
+        <a href="https://github.com/ragnar-lothbrok/cachewalk">Source</a>
+      </nav>
+    </header>
+    <main>
+      <h1>Command line</h1>
+      <p class="lead">The same checks and the same simulation as the app, for a terminal or a build. <code>check</code> looks at a file of response headers. <code>run</code> plays a scenario file and prints what every cache did.</p>
+      <p>cachewalk is not published as a package. The command runs from a clone, with the supported Node.js versions and nothing else to install for it:</p>
+<pre><code>git clone https://github.com/ragnar-lothbrok/cachewalk.git
+cd cachewalk
+node bin/cachewalk.ts check examples/headers.txt</code></pre>
+      <p>It reads the file you name and writes to the terminal. It makes no network requests and writes no files.</p>
+
+      <h2 id="check">Check a file of headers</h2>
+      <p>Save the response headers in a text file, for example with <code>curl -sI</code>, and pass the file. A <code>-</code> in place of the file reads standard input.</p>
+<pre><code>node bin/cachewalk.ts check examples/headers.txt
+node bin/cachewalk.ts check examples/headers.txt --fail-on warning
+node bin/cachewalk.ts check - --personal &lt; examples/headers.txt</code></pre>
+      <p>The first command prints this and ends with exit code 0, because a warning is below the default level:</p>
+<pre><code id="check-output">Warning: HTML stays in browsers for 1 d
+  You cannot clear a visitor's browser cache, so they keep the old page, and the old asset links in it, until this runs out. Use no-cache or a short max-age for HTML, with a longer lifetime on the CDN if you can purge it. (RFC 9111 §5.2.2.1)
+
+0 problems, 1 warnings, 0 notes.</code></pre>
+      <p>The warnings are the ones in the <a href="./engine.html#warnings">engine reference</a>.</p>
+
+      <h2 id="run">Play a scenario file</h2>
+      <p>A scenario file is JSON with the fields in the <a href="./engine.html#scenario">engine reference</a>. Only <code>response</code> is required; <a href="./engine.html#files">the rest has defaults</a>. The file <code>examples/scenario.json</code> in the repository is a page with a script that keeps its name, two visitors at two CDN locations, and a release.</p>
+<pre><code>node bin/cachewalk.ts run examples/scenario.json
+node bin/cachewalk.ts run examples/scenario.json --format json</code></pre>
+      <p>The output is the Markdown text that the "Copy as Markdown" button of the app gives: the headers, the warnings and a table with one row per step. It repeats the headers in the file, so keep real cookies and tokens out of scenario files that run where others can read the log.</p>
+
+      <h2 id="options">Options</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Option</th><th>For</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>--fail-on</code></td><td>both</td><td>The lowest level that makes the command fail: <code>danger</code> (the default), <code>warning</code>, <code>info</code> or <code>never</code>.</td></tr>
+            <tr><td><code>--format</code></td><td>both</td><td>For <code>check</code>: <code>text</code> (the default) or <code>json</code>. For <code>run</code>: <code>markdown</code> (the default) or <code>json</code>.</td></tr>
+            <tr><td><code>--personal</code></td><td><code>check</code></td><td>The page is different for each visitor.</td></tr>
+            <tr><td><code>--no-cdn</code></td><td><code>check</code></td><td>There is no CDN in front of the origin.</td></tr>
+            <tr><td><code>--help</code></td><td>both</td><td>Prints the usage text.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>For <code>run</code>, the settings that <code>--personal</code> and <code>--no-cdn</code> stand for are fields of the scenario file.</p>
+
+      <h2 id="exit">Exit codes</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Code</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>0</code></td><td>Nothing at or above the level was found.</td></tr>
+            <tr><td><code>1</code></td><td>A warning at or above the level was found. For <code>run</code> this includes the warnings for the file the page loads, and it also fails when a visitor in the timeline gets another visitor's data, unless the level is <code>never</code>.</td></tr>
+            <tr><td><code>2</code></td><td>The command, an option or the input could not be read. The reason and the usage text go to standard error, and nothing goes to standard output.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="json">JSON output</h2>
+      <p><code>check --format json</code> prints an object with <code>failed</code> and <code>warnings</code>. Each warning has <code>id</code>, <code>severity</code>, <code>title</code>, <code>text</code>, <code>rule</code> (such as "RFC 9111 §7.3") and <code>url</code>.</p>
+      <p><code>run --format json</code> prints <code>failed</code>, <code>totals</code>, <code>warnings</code>, <code>fileWarnings</code> and <code>results</code>, where <code>results</code> is what <code>simulate</code> returns and <code>totals</code> is described under <a href="./engine.html#compare">compare</a>.</p>
+
+      <h2 id="build">In a build</h2>
+      <p>A step that saves the headers of a page and fails on a problem can look like this. The address is a placeholder for your own.</p>
+<pre><code>curl -sI https://www.example.com/ &gt; headers.txt
+node bin/cachewalk.ts check headers.txt --fail-on danger</code></pre>
+    </main>
+    <footer>
+      <p>cachewalk is open source under the MIT licence. It shows what the HTTP caching standards say. A real browser or CDN can behave differently.</p>
+    </footer>
+  </body>
+</html>

@@ -4,6 +4,7 @@ const M = 60, H = 3600, D = 86400;
 const START = Date.UTC(2026, 0, 5, 9, 0, 0) / 1000;
 
 const visit = (at: number, visitor: string, load: LoadMode = "normal", headers = ""): TimelineEvent => ({ at, kind: "request", visitor, load, headers });
+const via = (location: string, at: number, visitor: string, load: LoadMode = "normal"): TimelineEvent => ({ at, kind: "request", visitor, load, headers: "", location });
 const origin = (at: number, kind: "change" | "fail" | "down" | "recover" | "purge"): TimelineEvent => ({ at, kind });
 
 export interface Preset {
@@ -74,5 +75,39 @@ export const PRESETS: Preset[] = [
     "Nothing says how long to keep the page, so caches may guess. With the common 10% rule, a page last changed 20 days ago is reused for two days.",
     ["HTTP/2 200", "Content-Type: text/html; charset=utf-8", "Last-Modified: Tue, 16 Dec 2025 09:00:00 GMT"],
     [visit(0, "Asha"), origin(H, "change"), visit(D, "Asha"), visit(D, "Ben"), visit(3 * D, "Asha")],
+  ),
+  preset(
+    "Release with a file that keeps its name (mistake)",
+    "The page is checked on every visit, but app.js is kept for a day. After the release Asha gets the new page with the old script, and so does Ben, because the CDN still holds the old file.",
+    ["HTTP/2 200", "Content-Type: text/html; charset=utf-8", "Cache-Control: no-cache", 'ETag: "home-7f3a"'],
+    [visit(0, "Asha"), origin(H, "change"), visit(H + M, "Asha"), visit(H + 2 * M, "Ben"), visit(H + 3 * M, "Asha", "hard")],
+    { asset: { response: ["HTTP/2 200", "Content-Type: text/javascript", "Cache-Control: max-age=86400", 'ETag: "app-1"'].join("\n"), naming: "fixed", keepOld: true } },
+  ),
+  preset(
+    "Release with a new file name each time",
+    "Every release gets its own file name, and old files stay on the origin. Whichever version of the page a visitor has, the script that belongs to it can be loaded.",
+    ["HTTP/2 200", "Content-Type: text/html; charset=utf-8", "Cache-Control: max-age=300", 'ETag: "home-7f3a"'],
+    [visit(0, "Asha"), origin(M, "change"), visit(2 * M, "Asha"), visit(2 * M, "Ben"), visit(10 * M, "Asha")],
+    { asset: { response: ["HTTP/2 200", "Content-Type: text/javascript", "Cache-Control: public, max-age=31536000, immutable"].join("\n"), naming: "hashed", keepOld: true } },
+  ),
+  preset(
+    "Old files removed at release (mistake)",
+    "The script has no lifetime, so it is checked on every visit, and the release deletes the old file. Asha's browser still holds the old page for ten minutes, and that page asks for a script that is gone.",
+    ["HTTP/2 200", "Content-Type: text/html; charset=utf-8", "Cache-Control: max-age=600", 'ETag: "home-7f3a"'],
+    [visit(0, "Asha"), visit(2 * M, "Asha"), origin(3 * M, "change"), visit(4 * M, "Asha"), visit(15 * M, "Asha")],
+    { asset: { response: ["HTTP/2 200", "Content-Type: text/javascript", 'ETag: "app-1"'].join("\n"), naming: "hashed", keepOld: false } },
+  ),
+  preset(
+    "Two CDN locations",
+    "Each location keeps its own copy for ten minutes, counted from when it fetched it. After the change, visitors near Mumbai get the new page eight minutes before visitors near Frankfurt.",
+    ["HTTP/2 200", "Content-Type: text/html; charset=utf-8", "Cache-Control: no-cache", "CDN-Cache-Control: max-age=600", 'ETag: "home-7f3a"'],
+    [via("Mumbai", 0, "Asha"), via("Frankfurt", 8 * M, "Ben"), origin(9 * M, "change"), via("Mumbai", 11 * M, "Asha"), via("Frankfurt", 11 * M, "Ben"), via("Frankfurt", 19 * M, "Ben")],
+  ),
+  preset(
+    "CDN with a shield",
+    "A second CDN layer sits in front of the origin. Frankfurt has no copy yet, but the shield does, so the origin is asked once for both locations. The copy arrives with its age, so both run out together.",
+    ["HTTP/2 200", "Content-Type: text/html; charset=utf-8", "Cache-Control: max-age=60", "CDN-Cache-Control: max-age=600", 'ETag: "home-7f3a"'],
+    [via("Mumbai", 0, "Asha"), via("Frankfurt", 4 * M, "Ben"), via("Frankfurt", 9 * M, "Chen"), via("Frankfurt", 11 * M, "Ben")],
+    { shield: true },
   ),
 ];

@@ -1,0 +1,38 @@
+{
+  "response": "Content-Type: text/html; charset=utf-8\nCache-Control: max-age=300\nETag: \"home-7f3a\"",
+  "asset": {
+    "response": "Content-Type: text/javascript\nCache-Control: max-age=86400\nETag: \"app-1\"",
+    "naming": "fixed"
+  },
+  "events": [
+    {
+      "at": 0,
+      "kind": "request",
+      "visitor": "Asha",
+      "location": "Mumbai"
+    },
+    {
+      "at": 60,
+      "kind": "request",
+      "visitor": "Ben",
+      "location": "Frankfurt"
+    },
+    {
+      "at": 120,
+      "kind": "change"
+    },
+    {
+      "at": 600,
+      "kind": "request",
+      "visitor": "Asha",
+      "location": "Mumbai"
+    },
+    {
+      "at": 660,
+      "kind": "request",
+      "visitor": "Ben",
+      "location": "Frankfurt",
+      "load": "hard"
+    }
+  ]
+}

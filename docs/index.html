@@ -16,6 +16,7 @@
       <nav aria-label="Documentation">
         <a href="./index.html" aria-current="page">Overview</a>
         <a href="./engine.html">Engine reference</a>
+        <a href="./cli.html">Command line</a>
         <a href="../">Open the app</a>
         <a href="https://github.com/ragnar-lothbrok/cachewalk">Source</a>
       </nav>
@@ -47,18 +48,24 @@
         <li><strong>Read the reason</strong>Each step says hit, miss, stale, revalidated (304), bypassed or error, with a sentence of explanation and a link to the RFC section.</li>
         <li><strong>Catch mistakes</strong>Warnings for personal pages in a shared cache, <code>Set-Cookie</code> on cacheable responses, HTML kept too long, and about twenty more.</li>
         <li><strong>Share a set-up</strong>A link holds everything after the <code>#</code>. The page offers to remove cookies and tokens before it copies the link.</li>
+        <li><strong>Compare two sets of headers</strong>Play the same timeline with a second set of headers and see, request by request, what the change fixes and what it costs.</li>
+        <li><strong>Follow a release</strong>Add a script that the page loads, with a fixed name or a new name per release, and see when a visitor gets a page and a file that do not belong together.</li>
+        <li><strong>Add CDN locations and a shield</strong>Send visitors through named CDN locations, each with a copy of its own, and put a second CDN layer in front of the origin.</li>
+        <li><strong>Copy the result as Markdown</strong>One button puts the headers, the warnings and the timeline in a form you can paste into a ticket or a pull request.</li>
+        <li><strong>Check headers from a script</strong>The <a href="./cli.html">command line</a> checks a file of headers and sets an exit code, for use in a build.</li>
       </ul>
 
       <h2>How the parts fit</h2>
       <ol class="flow">
         <li><strong>Visitor</strong>Each named visitor has a browser cache of their own.</li>
         <li><strong>Browser cache</strong>A private cache. It also knows about reload and hard reload.</li>
-        <li><strong>CDN cache</strong>One shared cache for all visitors. You can switch it off.</li>
+        <li><strong>CDN cache</strong>A shared cache for all visitors. You can switch it off, name several locations, or add a shield behind them.</li>
         <li><strong>Origin</strong>Made up from the headers you paste. It can change, fail and recover.</li>
       </ol>
       <p>A request goes from left to right until something can answer it. Every stop records what it did and why. The code has the same split:</p>
       <ul>
         <li><strong>The engine</strong> (<code>src/engine</code>) holds all the caching rules. It is plain TypeScript with no dependencies and no page code, and it runs in Node as well as in a browser. See the <a href="./engine.html">engine reference</a>.</li>
+        <li><strong>The command line</strong> (<code>src/cli</code>, started from <code>bin</code>) runs the same engine on a file. See the <a href="./cli.html">command line</a> page.</li>
         <li><strong>The page</strong> (<code>src/web</code>) is the editor, the result view, the examples and the share links. It is a static site with no server. Nothing you paste is sent anywhere.</li>
       </ul>
 
@@ -82,8 +89,9 @@
       <ul>
         <li>It shows what the standards say. Real browsers and CDNs differ in places. The app lists some differences for three CDNs, each linked to the vendor's documentation, but it does not simulate them.</li>
         <li>It never sends a request. The origin and the CDN are models that run in your browser.</li>
-        <li>It models one URL and <code>GET</code> requests. There are no range requests and no invalidation after <code>POST</code>.</li>
-        <li>It has one CDN cache. Real CDNs have many locations, each with a copy of its own.</li>
+        <li>It models one page, at most one file that the page loads, and <code>GET</code> requests. There are no range requests and no invalidation after <code>POST</code>.</li>
+        <li>CDN locations are caches with a name. A visitor reaches the location you type; there is no routing, and a purge empties all of them at once.</li>
+        <li>The file is always loaded together with the page. Files that a page loads later, such as a part of an app that is fetched on a click, are not modelled.</li>
         <li>The network takes no time, so requests never overlap, and caches never run out of space.</li>
         <li>Service workers and the back/forward cache and memory cache of a browser are not modelled.</li>
       </ul>

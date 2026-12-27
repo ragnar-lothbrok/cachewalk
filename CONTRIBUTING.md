@@ -42,9 +42,10 @@ There is no automated browser test. If you change the page, open it at desktop w
 
 ## Where things are
 
-- `src/engine/` holds the caching rules. `headers.ts` reads headers, `policy.ts` decides storing and freshness, `cache.ts` is one cache, `simulate.ts` plays a timeline, `lint.ts` has the warnings, and `rules.ts` lists the RFC sections that reasons link to.
+- `src/engine/` holds the caching rules. `headers.ts` reads headers, `policy.ts` decides storing and freshness, `cache.ts` is one cache, `simulate.ts` plays a timeline, `lint.ts` has the warnings, `compare.ts` plays two sets of headers, `report.ts` writes the Markdown summary, `scenario.ts` checks scenario files, and `rules.ts` lists the RFC sections that reasons link to.
+- `src/cli/main.ts` is the command line, and `bin/cachewalk.ts` starts it. Try it with `node bin/cachewalk.ts check examples/headers.txt`.
 - `src/web/` is the page: `main.ts` (editor and results), `presets.ts` (the examples), `share.ts` (share links and removal of private values), `vendors.ts` (vendor notes).
-- `test/` has the tests, `examples/` the worked example from the README, and `docs/` the docs pages.
+- `test/` has the tests, `examples/` the worked example from the README with a headers file and a scenario file for the command line, and `docs/` the docs pages.
 
 ## Conventions
 
@@ -60,7 +61,7 @@ There is no automated browser test. If you change the page, open it at desktop w
 
 **Wording.** Reasons, warnings and docs are written in plain English, in full sentences, for a reader who does not know the standard. Say what happened and what to do about it.
 
-**Docs travel with the code.** If you add a warning, an event kind, a scenario field or an outcome, add it to `docs/engine.html`. `test/docs.test.ts` fails until you do. If you change the worked example or its output, update the README. `test/readme.test.ts` checks that too. The docs pages are plain HTML and CSS: no scripts, no build step, nothing loaded from elsewhere.
+**Docs travel with the code.** If you add a warning, an event kind, a scenario field or an outcome, add it to `docs/engine.html`, and a command line option to `docs/cli.html`. `test/docs.test.ts` fails until you do. If you change the worked example or its output, update the README. `test/readme.test.ts` checks that too. The docs pages are plain HTML and CSS: no scripts, no build step, nothing loaded from elsewhere.
 
 **Commits.** One change per commit. The message is one short line that starts with a verb in the imperative and has no full stop, such as "Warn when CDN-Cache-Control overrides private". Add a body only when the reason is not obvious from the change.
 

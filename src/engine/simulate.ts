@@ -4,8 +4,26 @@ import { type Reason } from "./policy.ts";
 import { RULES } from "./rules.ts";
 
 export type TimelineEvent =
-  | { at: number; kind: "request"; visitor: string; load: LoadMode; headers: string }
+  | {
+      at: number;
+      kind: "request";
+      visitor: string;
+      load: LoadMode;
+      headers: string;
+      /** The CDN location this request reaches. Each named location has a cache of its own. */
+      location?: string;
+    }
   | { at: number; kind: "change" | "fail" | "down" | "recover" | "purge" };
+
+/** A file that the page loads, such as a script or a style sheet. */
+export interface Asset {
+  /** Response headers of the file, as pasted. */
+  response: string;
+  /** "fixed": the same URL on every release. "hashed": every release gets a new URL. */
+  naming: "fixed" | "hashed";
+  /** With "hashed": whether files of earlier releases can still be fetched from the origin. */
+  keepOld: boolean;
+}
 
 export interface Scenario {
   /** Response headers as pasted, with an optional status line. */
@@ -21,10 +39,28 @@ export interface Scenario {
   /** Clock at the start, in epoch seconds. Used when the pasted headers have no Date. */
   start: number;
   events: TimelineEvent[];
+  /** A second CDN layer between the CDN locations and the origin. Needs cdn. */
+  shield?: boolean;
+  /** A file that the page loads. Every "change" releases a new page and a new file together. */
+  asset?: Asset;
+  /** A second set of response headers for the page, for compare(). simulate() ignores it. */
+  compareWith?: string;
 }
 
 export interface Alert extends Reason {
   severity: "danger" | "info";
+}
+
+type OriginCall = { status: number; background: boolean };
+
+export interface AssetResult {
+  /** "app.js", or "app.v2.js" when every release gets a new name. */
+  name: string;
+  steps: Step[];
+  origin: OriginCall[];
+  seen: { status: number; version?: number; age?: number };
+  /** Whether the file belongs to the page version that the visitor got. */
+  fits: "match" | "mismatch" | "missing";
 }
 
 export interface RequestResult {
@@ -34,14 +70,18 @@ export interface RequestResult {
   index: number;
   visitor: string;
   load: LoadMode;
+  /** The CDN location, when the event names one and there is a CDN. */
+  location?: string;
   /** The visitor's request first, then any background refresh. */
   steps: Step[];
   /** Status codes the origin sent, for the visitor's request and in the background. */
-  origin: { status: number; background: boolean }[];
+  origin: OriginCall[];
   seen: { status: number; version?: number; madeFor?: string; age?: number; outdated: boolean };
   /** Version the origin would serve at this moment. */
   currentVersion: number;
   alerts: Alert[];
+  /** The file the page loaded. Absent when the scenario has no asset or the page did not arrive. */
+  asset?: AssetResult;
 }
 
 export interface OtherResult {
@@ -56,37 +96,49 @@ export type Result = RequestResult | OtherResult;
 /** Fields that a 304 repeats, RFC 9110 §15.4.5. */
 const IN_304 = ["cache-control", "cdn-cache-control", "content-location", "date", "etag", "expires", "vary", "last-modified", "age"];
 
-/** The origin server: turns the pasted headers into a live response for any moment. */
-class Origin {
+/** What the page and its file have in common: the release they are on and whether the origin works. */
+class Site {
   version = 1;
   state: "up" | "fail" | "down" = "up";
-  private changedAt = 0;
+  /** When each version was released, counted from the start. */
+  private readonly released = [0];
+
+  change(at: number) {
+    this.version++;
+    this.released.push(at);
+  }
+
+  releasedAt(version: number): number {
+    return this.released[version - 1] ?? 0;
+  }
+}
+
+/** One URL on the origin server: turns pasted headers into a live response for any moment. */
+class Resource {
   readonly status: number;
   private readonly headers: HeaderList;
-  private readonly base: number;
   private readonly pastedAge: number;
+  private readonly site: Site;
+  private readonly base: number;
+  private readonly personal: boolean;
 
-  private readonly scenario: Scenario;
-
-  constructor(scenario: Scenario) {
-    this.scenario = scenario;
-    const message = parseMessage(scenario.response);
+  constructor(response: string, site: Site, base: number, personal: boolean) {
+    const message = parseMessage(response);
     this.status = message.status ?? 200;
     this.headers = message.headers;
     const age = get(message.headers, "age");
     this.pastedAge = age && /^\d+$/.test(age) ? Number(age) : 0;
-    this.base = clockStart(scenario);
+    this.site = site;
+    this.base = base;
+    this.personal = personal;
   }
 
-  change(at: number) {
-    this.version++;
-    this.changedAt = at;
-  }
-
-  respond(req: Request, visitor: string, at: number): Response {
-    if (this.state === "down") return { status: 0, headers: [] };
+  /** `version` is the release to answer with, or undefined when that file is gone. */
+  respond(req: Request, visitor: string, at: number, version: number | undefined): Response {
+    if (this.site.state === "down") return { status: 0, headers: [] };
     const now = this.base + at;
-    if (this.state === "fail") return { status: 503, headers: [["Date", formatDate(now)]] };
+    if (this.site.state === "fail") return { status: 503, headers: [["Date", formatDate(now)]] };
+    if (version === undefined) return { status: 404, headers: [["Date", formatDate(now)]] };
 
     // If the paste has an Age, it came through a cache, so its Date lies that far back.
     const date = now - this.pastedAge;
@@ -98,18 +150,18 @@ class Origin {
       headers = withHeader(headers, "Expires", formatDate(date + expires - pastedDate));
     }
     const etag = get(this.headers, "etag");
-    if (etag) headers = withHeader(headers, "ETag", this.tag(etag, visitor));
-    if (this.version > 1 && has(this.headers, "last-modified")) {
-      headers = withHeader(headers, "Last-Modified", formatDate(this.base + this.changedAt));
+    if (etag) headers = withHeader(headers, "ETag", this.tag(etag, visitor, version));
+    if (version > 1 && has(this.headers, "last-modified")) {
+      headers = withHeader(headers, "Last-Modified", formatDate(this.base + this.site.releasedAt(version)));
     }
     if (this.status === 200 && notModified(req.headers, without(headers, "date"))) {
       return { status: 304, headers: only(headers, ...IN_304) };
     }
-    return { status: this.status, headers, body: { version: this.version, fetchedBy: visitor } };
+    return { status: this.status, headers, body: { version, fetchedBy: visitor } };
   }
 
-  private tag(etag: string, visitor: string): string {
-    const suffix = (this.version > 1 ? `-v${this.version}` : "") + (this.scenario.personal ? `-${encodeURIComponent(visitor)}` : "");
+  private tag(etag: string, visitor: string, version: number): string {
+    const suffix = (version > 1 ? `-v${version}` : "") + (this.personal ? `-${encodeURIComponent(visitor)}` : "");
     return etag.endsWith('"') ? `${etag.slice(0, -1)}${suffix}"` : etag + suffix;
   }
 }
@@ -122,29 +174,62 @@ export function clockStart(scenario: Scenario): number {
   return date === undefined ? scenario.start : date + (age && /^\d+$/.test(age) ? Number(age) : 0);
 }
 
-export function simulate(scenario: Scenario): Result[] {
-  const origin = new Origin(scenario);
-  const base = clockStart(scenario);
-  const options = { heuristicFraction: 0.1, staleWhenDisconnected: scenario.staleWhenDisconnected };
-  let visitor = "";
-  let at = 0;
-  let originCalls: RequestResult["origin"] = [];
+/** The name shown for the file. With "hashed" naming, each release has a file of its own. */
+export function assetName(asset: Asset, version: number): string {
+  return asset.naming === "hashed" ? `app.v${version}.js` : "app.js";
+}
 
-  const askOrigin = (req: Request, ctx: { background: boolean }): Response => {
-    const res = origin.respond(req, visitor, at);
-    originCalls.push({ status: res.status, background: ctx.background });
+export function simulate(scenario: Scenario): Result[] {
+  const site = new Site();
+  const base = clockStart(scenario);
+  const page = new Resource(scenario.response, site, base, scenario.personal);
+  const file = scenario.asset && new Resource(scenario.asset.response, site, base, false);
+  const options = { heuristicFraction: 0.1, staleWhenDisconnected: scenario.staleWhenDisconnected };
+  const shared = { ...options, obeyRequestDirectives: scenario.cdnObeysRequests };
+  let visitor = "";
+  let location = "";
+  let at = 0;
+  let calls: OriginCall[] = [];
+
+  /** Asks the origin for a URL. "page" is the page; "file:2" is the file of release 2. */
+  const askOrigin = (url: string) => (req: Request, ctx: { background: boolean }): Response => {
+    let res: Response;
+    if (url === "page" || !file || !scenario.asset) res = page.respond(req, visitor, at, site.version);
+    else if (scenario.asset.naming === "fixed") res = file.respond(req, visitor, at, site.version);
+    else {
+      const wanted = Number(url.slice(5));
+      res = file.respond(req, visitor, at, wanted === site.version || scenario.asset.keepOld ? wanted : undefined);
+    }
+    calls.push({ status: res.status, background: ctx.background });
     return res;
   };
-  const cdn = new Cache("cdn", { ...options, obeyRequestDirectives: scenario.cdnObeysRequests }, askOrigin);
-  const browsers = new Map<string, Cache>();
-  const browserOf = (name: string): Cache => {
-    let cache = browsers.get(name);
-    if (!cache) {
-      cache = new Cache("browser", { ...options, obeyRequestDirectives: true }, (req, ctx) =>
-        scenario.cdn ? cdn.handle(req, ctx) : askOrigin(req, ctx));
-      browsers.set(name, cache);
-    }
+
+  // Caches keep one URL each, so every URL gets its own cache at every place it passes through.
+  const caches = new Map<string, Cache>();
+  const cacheAt = (key: string, make: () => Cache): Cache => {
+    let cache = caches.get(key);
+    if (!cache) caches.set(key, (cache = make()));
     return cache;
+  };
+  const shieldFor = (url: string) => cacheAt(`shield|${url}`, () => new Cache("shield", shared, askOrigin(url)));
+  const edgeFor = (url: string, place: string) =>
+    cacheAt(`cdn|${url}|${place}`, () =>
+      new Cache("cdn", shared, (req, ctx) => (scenario.shield ? shieldFor(url).handle(req, ctx) : askOrigin(url)(req, ctx))));
+  const browserFor = (url: string, name: string) =>
+    cacheAt(`browser|${url}|${name}`, () =>
+      new Cache("browser", { ...options, obeyRequestDirectives: true }, (req, ctx) =>
+        // The location is looked up for each request, because a visitor can move.
+        scenario.cdn ? edgeFor(url, location).handle(req, ctx) : askOrigin(url)(req, ctx)));
+
+  const load = (url: string, req: Request) => {
+    calls = [];
+    const ctx = { now: base + at, background: false, steps: [] as Step[], later: [] as (() => void)[] };
+    const res = browserFor(url, visitor).handle(req, ctx);
+    // Background refreshes run once the visitor has their answer.
+    for (let job = ctx.later.shift(); job; job = ctx.later.shift()) job();
+    if (location) for (const step of ctx.steps) if (step.cache === "cdn") step.location = location;
+    const age = get(res.headers, "age");
+    return { res, steps: ctx.steps, origin: calls, age: age === undefined ? undefined : Number(age) };
   };
 
   const ordered = scenario.events
@@ -154,38 +239,54 @@ export function simulate(scenario: Scenario): Result[] {
   return ordered.map(({ event, index }): Result => {
     at = event.at;
     if (event.kind !== "request") {
-      if (event.kind === "change") origin.change(at);
-      else if (event.kind === "purge") cdn.clear();
-      else origin.state = event.kind === "recover" ? "up" : event.kind;
-      return { kind: event.kind, at, index, currentVersion: origin.version };
+      if (event.kind === "change") site.change(at);
+      else if (event.kind === "purge") {
+        for (const cache of caches.values()) if (cache.name !== "browser") cache.clear();
+      } else site.state = event.kind === "recover" ? "up" : event.kind;
+      return { kind: event.kind, at, index, currentVersion: site.version };
     }
 
     visitor = event.visitor;
-    originCalls = [];
-    const ctx = { now: base + at, background: false, steps: [] as Step[], later: [] as (() => void)[] };
-    const res = browserOf(visitor).handle({ headers: requestHeaders(event), mode: event.load }, ctx);
-    // Background refreshes run once the visitor has their answer.
-    for (let job = ctx.later.shift(); job; job = ctx.later.shift()) job();
-
-    const age = get(res.headers, "age");
-    return {
+    location = scenario.cdn ? (event.location ?? "").trim() : "";
+    const headers = requestHeaders(event);
+    const { res, steps, origin, age } = load("page", { headers, mode: event.load });
+    const result: RequestResult = {
       kind: "request",
       at,
       index,
       visitor,
       load: event.load,
-      steps: ctx.steps,
-      origin: originCalls,
+      steps,
+      origin,
       seen: {
         status: res.status,
         version: res.body?.version,
         madeFor: res.body && scenario.personal ? res.body.fetchedBy : undefined,
-        age: age === undefined ? undefined : Number(age),
-        outdated: res.body !== undefined && res.body.version < origin.version,
+        age,
+        outdated: res.body !== undefined && res.body.version < site.version,
       },
-      currentVersion: origin.version,
+      currentVersion: site.version,
       alerts: alertsFor(res, visitor, scenario),
     };
+    if (location) result.location = location;
+
+    if (scenario.asset && res.body) {
+      // The page that arrived decides which file is asked for. Chrome loads the files of a
+      // page normally on a reload, and only a hard reload skips the cache for them as well.
+      const wanted = res.body.version;
+      const url = scenario.asset.naming === "hashed" ? `file:${wanted}` : "file";
+      const mode = event.load === "hard" ? "hard" : "normal";
+      const got = load(url, { headers: requestHeaders({ ...event, load: mode }), mode });
+      const version = got.res.body?.version;
+      result.asset = {
+        name: assetName(scenario.asset, wanted),
+        steps: got.steps,
+        origin: got.origin,
+        seen: { status: got.res.status, version, age: got.age },
+        fits: version === undefined ? "missing" : version === wanted ? "match" : "mismatch",
+      };
+    }
+    return result;
   });
 }
 
