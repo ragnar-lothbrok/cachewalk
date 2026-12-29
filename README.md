@@ -30,6 +30,296 @@ Paste response headers, set up a timeline of requests, and play it. For each req
 - **An engine you can use in code.** The rules are a TypeScript module with no dependencies and no page code.
 - Works on narrow screens and follows the light or dark setting of the device.
 
+## Architecture and design
+
+cachewalk has no server and no database. The rules live in one module, the engine, and two things use it: the page in the browser and the command line.
+
+### Architecture diagram
+
+```mermaid
+flowchart LR
+  person["Person with headers to check"]
+
+  subgraph browser["The person's browser: nothing leaves it"]
+    page["Page: editor and result view"]
+    share["Share links and removal of private values"]
+    examples["Examples and vendor notes"]
+    engineWeb["Engine, bundled into the page"]
+    address["Address bar, the part after the hash sign"]
+    clipboard["Clipboard"]
+  end
+
+  subgraph terminal["A terminal or a build"]
+    cli["Command line"]
+    engineCli["Engine, run by Node"]
+    files["Headers file or scenario file"]
+    output["Terminal output and exit code"]
+  end
+
+  subgraph hosting["GitHub"]
+    ci["Workflow: tests and build"]
+    pages["GitHub Pages: static files"]
+  end
+
+  person -->|"pastes headers, edits the timeline"| page
+  page -->|"scenario"| engineWeb
+  engineWeb -->|"results and warnings"| page
+  examples -->|"ready-made scenarios"| page
+  page -->|"scenario"| share
+  share -->|"writes the link"| address
+  address -->|"opens a shared scenario"| share
+  page -->|"link or Markdown text"| clipboard
+
+  files -->|"read"| cli
+  cli -->|"scenario"| engineCli
+  engineCli -->|"results and warnings"| cli
+  cli -->|"prints"| output
+
+  ci -->|"publishes the built site"| pages
+  pages -->|"serves the page and the docs once"| page
+```
+
+The only network traffic is the browser loading the static files. After that the page sends nothing: its content security policy allows connections to its own address only, and the code makes none. The simulated origin and CDN are objects inside the engine.
+
+| Part | What it does | Code |
+| --- | --- | --- |
+| Engine | Reads headers, decides storing and freshness, plays a timeline through the caches, raises warnings, compares two sets of headers, writes the Markdown report, checks scenario files | `src/engine/` |
+| Page | The editor on the left and the result view on the right. Holds the current scenario in memory and plays it again after every edit | `src/web/main.ts`, `index.html`, `src/web/style.css` |
+| Share links | Packs a scenario into the address after `#` and reads it back, checking every field. Finds and removes cookies, tokens and keys | `src/web/share.ts` |
+| Examples and vendor notes | Fourteen ready-made scenarios, and a fixed list of documented CDN differences | `src/web/presets.ts`, `src/web/vendors.ts` |
+| Command line | `check` for a headers file and `run` for a scenario file, with exit codes | `src/cli/main.ts`, started by `bin/cachewalk.ts` |
+| Docs pages | Plain HTML and CSS with no scripts, copied into the build as they are | `docs/` |
+| Build | Bundles the page and copies the docs into `dist/` | `vite.config.ts` |
+| Workflow | Runs the tests and the build, then publishes `dist/` to GitHub Pages from `main` | `.github/workflows/ci.yml` |
+
+### Main flows
+
+**Paste headers and see what each cache does.** This runs again after every keystroke.
+
+```mermaid
+sequenceDiagram
+  actor Person
+  participant Page
+  participant Engine
+  participant BrowserCache as Browser cache
+  participant CdnCache as CDN cache
+  participant Origin as Simulated origin
+
+  Person->>Page: paste headers, edit the timeline
+  Page->>Engine: simulate(scenario)
+  loop each request in time order
+    Engine->>BrowserCache: handle the request
+    alt a stored copy may be used
+      BrowserCache-->>Engine: copy, with the reason and the rule
+    else it has to ask
+      BrowserCache->>CdnCache: handle the request
+      alt a stored copy may be used
+        CdnCache-->>BrowserCache: copy, with its Age
+      else it has to ask
+        CdnCache->>Origin: respond
+        Origin-->>CdnCache: 200, 304 or an error
+        CdnCache-->>BrowserCache: response, kept if allowed
+      end
+      BrowserCache-->>Engine: response, kept if allowed
+    end
+  end
+  Engine-->>Page: one result per timeline step
+  Page->>Engine: lint(scenario)
+  Engine-->>Page: warnings
+  Page-->>Person: path, reason and rule for every request
+```
+
+With a CDN location named on a request, the CDN cache is the one for that location. With a shield, the CDN cache asks the shield and the shield asks the origin. With a file, the same walk is done a second time for the file, right after the page arrives.
+
+**Share a set-up.**
+
+```mermaid
+sequenceDiagram
+  actor Sender
+  participant Page
+  participant Share as Share links
+  participant Address as Address bar
+  actor Receiver
+
+  Sender->>Page: Copy link
+  Page->>Share: findSecrets(scenario)
+  alt private values found
+    Page-->>Sender: ask whether to remove them, keep them or cancel
+    Sender->>Page: remove them
+    Page->>Share: redact(scenario)
+  end
+  Page->>Share: encode(scenario)
+  Share-->>Page: text for the address
+  Page->>Address: put it after the hash sign
+  Page-->>Sender: link copied
+  Sender->>Receiver: sends the link
+  Receiver->>Address: opens the link
+  Address->>Share: decode the text after the hash sign
+  alt the link has the right shape
+    Share-->>Page: scenario
+    Page-->>Receiver: the same timeline, played again
+  else it is damaged
+    Share-->>Page: nothing
+    Page-->>Receiver: an example, with a note
+  end
+```
+
+The part after `#` is not sent to the server, so GitHub Pages never sees a scenario.
+
+### Data model
+
+There is no database. Everything is plain objects in memory, and the diagram shows the main ones. The [engine reference](docs/engine.html) describes every field.
+
+```mermaid
+classDiagram
+  class Scenario {
+    +string response
+    +boolean personal
+    +boolean cdn
+    +boolean cdnObeysRequests
+    +boolean staleWhenDisconnected
+    +number start
+    +boolean shield
+    +string compareWith
+  }
+  class TimelineEvent {
+    +number at
+    +string kind
+    +string visitor
+    +string load
+    +string headers
+    +string location
+  }
+  class Asset {
+    +string response
+    +string naming
+    +boolean keepOld
+  }
+  class RequestResult {
+    +number at
+    +number index
+    +string visitor
+    +string load
+    +string location
+    +number currentVersion
+    +object seen
+    +list origin
+  }
+  class OtherResult {
+    +string kind
+    +number at
+    +number index
+    +number currentVersion
+  }
+  class AssetResult {
+    +string name
+    +string fits
+    +object seen
+    +list origin
+  }
+  class Step {
+    +string cache
+    +string outcome
+    +boolean background
+    +string location
+    +number age
+    +number lifetime
+    +object stored
+    +list notes
+  }
+  class Alert {
+    +string severity
+  }
+  class Warning {
+    +string id
+    +string severity
+    +string title
+  }
+  class Reason {
+    +string text
+  }
+  class Rule {
+    +string label
+    +string title
+    +string url
+  }
+  class Comparison {
+    +list a
+    +list b
+    +object totals
+  }
+  class CompareRow {
+    +number index
+    +number at
+    +string visitor
+    +boolean differs
+  }
+  class Side {
+    +string answeredBy
+    +number status
+    +number version
+    +boolean outdated
+    +boolean leak
+    +string file
+    +string text
+  }
+
+  Scenario "1" *-- "0..100" TimelineEvent : events
+  Scenario "1" *-- "0..1" Asset : asset
+  Scenario ..> RequestResult : simulate gives one per request
+  Scenario ..> OtherResult : simulate gives one per other event
+  Scenario ..> Warning : lint and lintAsset
+  Scenario ..> Comparison : compare
+  RequestResult "1" *-- "1..*" Step : steps
+  RequestResult "1" *-- "0..*" Alert : alerts
+  RequestResult "1" *-- "0..1" AssetResult : asset
+  AssetResult "1" *-- "1..*" Step : steps
+  Comparison "1" *-- "0..*" CompareRow : rows
+  CompareRow "1" *-- "2" Side : a and b
+  Reason <|-- Step
+  Reason <|-- Alert
+  Reason <|-- Warning
+  Reason "1" --> "1" Rule : rule
+```
+
+A `TimelineEvent` of kind `request` has `visitor`, `load`, `headers` and, if you give one, `location`. The other kinds (`change`, `fail`, `down`, `recover`, `purge`) have only `at` and `kind`. `shield`, `asset`, `compareWith` and `location` are optional.
+
+Where state is kept:
+
+| Where | What | Lifetime |
+| --- | --- | --- |
+| Memory of the page | The current scenario and whether CDN locations are shown | Until the tab is closed or reloaded |
+| Memory of one `simulate` call | The simulated caches and the origin | Thrown away when the call returns, so the same scenario always gives the same result |
+| The address after `#` | A scenario, only after **Copy link** or when a shared link is opened | As long as the link exists |
+| The clipboard | The link or the Markdown report, when you press a copy button | Until you copy something else |
+
+The page uses no cookies, no local storage and no other storage in the browser.
+
+Formats read and written:
+
+| Format | Read by | Written by |
+| --- | --- | --- |
+| Header text, one header per line, with an optional status line | The page, `check`, and the `response` fields of a scenario | Nothing |
+| Share link: `#s=` and base64url of a JSON array, in two versions | `decode` in `src/web/share.ts` | `encode` in the same file |
+| Scenario file: JSON with the fields of a scenario | `readScenario` in `src/engine/scenario.ts`, for `run` | Nothing; you write it by hand |
+| Markdown report | Nothing | `report` in `src/engine/report.ts`, for **Copy as Markdown** and `run` |
+| JSON output | Nothing | `check --format json` and `run --format json` |
+
+The command line writes to the terminal only. It creates no files.
+
+### Design decisions
+
+- **Everything runs in the browser.** Response headers often hold cookies and tokens. With no server there is nowhere for them to go.
+- **The engine is separate from the page.** It uses no browser features and has no dependencies, so the same code runs in the page, in the command line and in the tests.
+- **Every step carries its reason and its rule.** The engine returns a sentence and a link to the RFC section with each decision, so the page never has to explain a result on its own.
+- **One cache model for every layer.** The browser cache, each CDN location and the shield are the same class with different settings, so a rule is written once and cannot drift between layers.
+- **A scenario is plain data.** It can be stored as JSON, packed into a link and compared in tests, and the same scenario always plays out the same way.
+- **The origin is made up from the pasted headers.** Nothing is ever requested, so the tool is safe to use on headers from any site and works offline once loaded.
+- **Shared scenarios travel after the `#`.** Browsers do not send that part to the server. Links are still readable by whoever gets them, so the page asks before it puts private values in one.
+- **Links and scenario files are checked field by field.** Both can come from someone else, so anything that does not have the right shape is refused.
+- **The TypeScript runs without a build step.** Only syntax that can be erased is used, and imports name the `.ts` file, so Node runs the engine and the command line directly.
+- **Docs are checked by tests.** A warning, field or option that is missing from the docs pages fails the suite, as does a README example whose output has changed.
+
 ## Requirements
 
 - To use the app: a current browser. It was checked in Chrome. The styles use `light-dark()`, which browsers support from 2024 on.
